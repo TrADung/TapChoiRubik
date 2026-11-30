@@ -99,7 +99,9 @@ export default function QuetCameraPage() {
 
   const colorCount = useMemo(() => {
     const counts: Record<WcaFace, number> = { U: 0, D: 0, F: 0, R: 0, B: 0, L: 0 };
-    for (const faceColors of Object.values(scanned)) {
+    const faces: WcaFace[] = ["U", "R", "F", "D", "L", "B"];
+    for (const f of faces) {
+      const faceColors = scanned[f];
       if (!faceColors) continue;
       for (const c of faceColors) {
         counts[c] = (counts[c] || 0) + 1;
