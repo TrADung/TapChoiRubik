@@ -10,6 +10,9 @@ import { invertAlg } from "@/lib/solvers/cubeState";
 import { CaseSvg2D } from "./CaseSvg2D";
 import { CaseModal3D } from "./CaseModal3D";
 import { TwistyCube } from "./TwistyCube";
+import { PUZZLE_LIST, PUZZLE_META, PuzzleType } from "@/lib/puzzles/nxnCube";
+import { Ortega2x2Browser } from "../puzzles/Ortega2x2Browser";
+import { BigCubesBrowser } from "../puzzles/BigCubesBrowser";
 
 function normalizeText(str: string): string {
   return str
@@ -28,6 +31,7 @@ const STAGES: { id: CfopStage; label: string; count: string; icon: string }[] = 
 ];
 
 export function CfopBrowser() {
+  const [puzzle, setPuzzle] = useState<PuzzleType>("3x3");
   const [stage, setStage] = useState<CfopStage>("pll");
   const [query, setQuery] = useState("");
   const [onlyRotationless, setOnlyRotationless] = useState(false);
@@ -73,6 +77,46 @@ export function CfopBrowser() {
   return (
     <div className="swiss-grid-bg min-h-[calc(100vh-3.5rem)] pb-16">
       <div className="mx-auto max-w-7xl px-4 pt-6 sm:px-6 sm:pt-8">
+        {/* Puzzle Switcher (2x2, 3x3 CFOP, 4x4 Reduction/Yau, 5x5, 6x6) */}
+        <div className="mb-5 flex flex-col items-center gap-2">
+          <div className="inline-flex flex-wrap items-center justify-center gap-1 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-1 shadow-xs">
+            {PUZZLE_LIST.map((p) => {
+              const meta = PUZZLE_META[p];
+              const active = puzzle === p;
+              return (
+                <button
+                  key={p}
+                  type="button"
+                  onClick={() => setPuzzle(p)}
+                  className={`flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-all ${
+                    active
+                      ? "bg-[var(--accent-primary)] text-[var(--accent-contrast)] shadow-xs"
+                      : "text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  <span className="font-mono font-bold">{meta.label}</span>
+                  <span
+                    className={`hidden rounded px-1.5 py-0.5 text-[10px] sm:inline ${
+                      active
+                        ? "bg-[var(--accent-contrast)]/15 text-[var(--accent-contrast)]"
+                        : "bg-[var(--bg-elevated)] text-[var(--text-muted)]"
+                    }`}
+                  >
+                    {meta.methodName}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {puzzle === "2x2" && <Ortega2x2Browser />}
+        {(puzzle === "4x4" || puzzle === "5x5" || puzzle === "6x6") && (
+          <BigCubesBrowser puzzle={puzzle} />
+        )}
+
+        {puzzle === "3x3" && (
+          <>
         {/* Stage Switcher Pills (Matching Ảnh 1) */}
         <div className="flex flex-col items-center gap-4">
           <div className="inline-flex flex-wrap items-center justify-center gap-1.5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-1.5 shadow-xs">
@@ -331,6 +375,8 @@ export function CfopBrowser() {
               })
             )}
           </div>
+        )}
+          </>
         )}
       </div>
 

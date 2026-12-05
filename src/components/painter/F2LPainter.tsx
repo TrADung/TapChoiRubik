@@ -4,19 +4,63 @@ import React, { useMemo, useState } from "react";
 import { FaceKey, WCA_COLORS } from "@/lib/colors";
 import { CubeState, applyAlg, getSolvedState, invertAlg } from "@/lib/solvers/cubeState";
 import { matchF2LFromState } from "@/lib/solvers/f2lMatcher";
+import {
+  F2LSolveOutput,
+  SlotView,
+  remapAlgFromFR,
+  solveF2LOptimal,
+  validateF2LPaint,
+} from "@/lib/solvers/f2lSolver";
 import { F2L_CASES } from "@/data/cfop/f2l";
 import { ColorPalette } from "./ColorPalette";
 import { CaseModal3D } from "../cfop/CaseModal3D";
+import { TwistyCube } from "../cfop/TwistyCube";
 import { CfopCase } from "@/data/cfop/types";
 
-type SlotView = "FR" | "FL" | "BR" | "BL";
+const SLOT_INFO: Record<
+  SlotView,
+  { leftName: string; rightName: string; cornerColors: string; edgeColors: string; toView: string; fromView: string; toTemplate: string }
+> = {
+  FR: {
+    leftName: "Xanh lá (F)",
+    rightName: "Đỏ (R)",
+    cornerColors: "Đáy - Xanh lá - Đỏ",
+    edgeColors: "Xanh lá - Đỏ",
+    toView: "",
+    fromView: "",
+    toTemplate: "",
+  },
+  FL: {
+    leftName: "Cam (L)",
+    rightName: "Xanh lá (F)",
+    cornerColors: "Đáy - Cam - Xanh lá",
+    edgeColors: "Cam - Xanh lá",
+    toView: "y'",
+    fromView: "y",
+    toTemplate: "y",
+  },
+  BR: {
+    leftName: "Đỏ (R)",
+    rightName: "Xanh dương (B)",
+    cornerColors: "Đáy - Đỏ - Xanh dương",
+    edgeColors: "Đỏ - Xanh dương",
+    toView: "y",
+    fromView: "y'",
+    toTemplate: "y'",
+  },
+  BL: {
+    leftName: "Xanh dương (B)",
+    rightName: "Cam (L)",
+    cornerColors: "Đáy - Xanh dương - Cam",
+    edgeColors: "Xanh dương - Cam",
+    toView: "y2",
+    fromView: "y2",
+    toTemplate: "y2",
+  },
+};
 
-function createF2LTemplate(bottomColor: "D" | "U"): CubeState {
+function createF2LTemplate(slot: SlotView = "FR"): CubeState {
   const s = getSolvedState();
-  if (bottomColor === "U") {
-    // Flip colors visually: D <-> U, F <-> F, R <-> L
-    // Keep standard internal model for solver, just let user paint target stickers
-  }
   // Clear U face & top row of F, R, B, L + FR slot to "X"
   s.U = Array(9).fill("X");
   s.F[0] = "X"; s.F[1] = "X"; s.F[2] = "X";
@@ -27,50 +71,105 @@ function createF2LTemplate(bottomColor: "D" | "U"): CubeState {
   s.F[5] = "X"; s.F[8] = "X";
   s.R[3] = "X"; s.R[6] = "X";
   s.D[2] = "X";
-  return s;
+  const rot = SLOT_INFO[slot].toTemplate;
+  return rot ? applyAlg(s, rot) : s;
 }
 
 export function F2LPainter() {
   const [slot, setSlot] = useState<SlotView>("FR");
   const [bottomColor, setBottomColor] = useState<"D" | "U">("D");
   const [activeColor, setActiveColor] = useState<FaceKey>("D");
-  const [state, setState] = useState<CubeState>(() => createF2LTemplate("D"));
+  const [state, setState] = useState<CubeState>(() => createF2LTemplate("FR"));
   const [emptySlots, setEmptySlots] = useState({
     FL: false,
     BR: false,
     BL: false,
   });
   const [modalCase, setModalCase] = useState<{ item: CfopCase; alg: string } | null>(null);
+  const [solveOutput, setSolveOutput] = useState<F2LSolveOutput | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [active3DAlg, setActive3DAlg] = useState<string>("");
+  const [copiedAlg, setCopiedAlg] = useState<string | null>(null);
 
   const hasEmptySlot = emptySlots.FL || emptySlots.BR || emptySlots.BL;
+  const slotInfo = SLOT_INFO[slot];
+
+  const viewState = useMemo(() => {
+    return slotInfo.toView ? applyAlg(state, slotInfo.toView) : state;
+  }, [state, slotInfo.toView]);
 
   const matchResult = useMemo(() => {
-    return matchF2LFromState(state, "D", hasEmptySlot);
-  }, [state, hasEmptySlot]);
+    const raw = matchF2LFromState(viewState, "D", hasEmptySlot);
+    if (!raw || slot === "FR") return raw;
+    return {
+      ...raw,
+      basicAlg: remapAlgFromFR(raw.basicAlg, slot),
+      rotationlessAlg: remapAlgFromFR(raw.rotationlessAlg, slot),
+      emptySlotAlg: raw.emptySlotAlg ? remapAlgFromFR(raw.emptySlotAlg, slot) : null,
+    };
+  }, [viewState, hasEmptySlot, slot]);
 
-  const paintSticker = (face: "U" | "F" | "R" | "B" | "L" | "D", idx: number) => {
+  const handleSlotChange = (nextSlot: SlotView) => {
+    setSlot(nextSlot);
+    setState(createF2LTemplate(nextSlot));
+    setErrorMsg(null);
+    setSolveOutput(null);
+    setActive3DAlg("");
+  };
+
+  const handleFindOptimal = () => {
+    const err = validateF2LPaint(state, slot);
+    if (err) {
+      setErrorMsg(err);
+      setSolveOutput(null);
+      return;
+    }
+    const result = solveF2LOptimal(state, emptySlots, slot);
+    if (!result) {
+      setErrorMsg("Không tìm thấy lời giải hợp lệ cho cấu hình hiện tại. Hãy kiểm tra lại các ô màu đã tô.");
+      setSolveOutput(null);
+      return;
+    }
+    setErrorMsg(null);
+    setSolveOutput(result);
+    setActive3DAlg(result.optimalAlg === "(Đã giải sẵn)" ? "" : result.optimalAlg);
+  };
+
+  const handleCopy = (alg: string) => {
+    navigator.clipboard?.writeText(alg);
+    setCopiedAlg(alg);
+    setTimeout(() => setCopiedAlg(null), 1300);
+  };
+
+  const paintSticker = (visualFace: "U" | "F" | "R", visualIdx: number) => {
     // Lock centers
-    if (idx === 4) return;
+    if (visualIdx === 4) return;
     setState((prev) => {
-      const next = {
-        ...prev,
-        [face]: [...prev[face]],
+      const currentView = slotInfo.toView ? applyAlg(prev, slotInfo.toView) : prev;
+      const nextView: CubeState = {
+        ...currentView,
+        [visualFace]: [...currentView[visualFace]],
       };
-      next[face][idx] = activeColor;
-      return next;
+      nextView[visualFace][visualIdx] = activeColor;
+      return slotInfo.fromView ? applyAlg(nextView, slotInfo.fromView) : nextView;
     });
   };
 
   const loadSample = (caseIdx: number) => {
     const sample = F2L_CASES[caseIdx];
-    const setup = invertAlg(sample.alg);
+    const setup = invertAlg(remapAlgFromFR(sample.alg, slot));
     const simulated = applyAlg(getSolvedState(), setup);
-    // Mute irrelevant top-layer stickers except target pair
     setState(simulated);
+    setErrorMsg(null);
+    setSolveOutput(null);
+    setActive3DAlg("");
   };
 
   const resetTemplate = () => {
-    setState(createF2LTemplate(bottomColor));
+    setState(createF2LTemplate(slot));
+    setErrorMsg(null);
+    setSolveOutput(null);
+    setActive3DAlg("");
   };
 
   // Isometric U - F - R clickable polygons
@@ -98,7 +197,7 @@ export function F2LPainter() {
               Tự vẽ F2L siêu tốc (3 mặt U - F - R)
             </h2>
             <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
-              Cross đáy & 3 cặp đã giải sẵn. Chỉ cần chấm màu 5 ô của cặp mục tiêu (Góc + Cạnh).
+              Chấm màu tùy ý: tô riêng góc ({slotInfo.cornerColors}), riêng cạnh ({slotInfo.edgeColors}), hoặc cả cặp đều giải được.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -128,7 +227,7 @@ export function F2LPainter() {
               <button
                 key={s}
                 type="button"
-                onClick={() => setSlot(s)}
+                onClick={() => handleSlotChange(s)}
                 className={`rounded-lg px-2.5 py-1 font-mono text-xs font-semibold transition ${
                   slot === s
                     ? "bg-[var(--accent-primary)] text-[var(--accent-contrast)]"
@@ -189,7 +288,7 @@ export function F2LPainter() {
                 <polygon
                   key={`u-${idx}`}
                   points={`${p0[0]},${p0[1]} ${p1[0]},${p1[1]} ${p2[0]},${p2[1]} ${p3[0]},${p3[1]}`}
-                  fill={renderColor(state.U[idx])}
+                  fill={renderColor(viewState.U[idx])}
                   stroke="#09090B"
                   strokeWidth="2"
                   strokeLinejoin="round"
@@ -216,7 +315,7 @@ export function F2LPainter() {
                 <polygon
                   key={`f-${idx}`}
                   points={`${p0[0]},${p0[1]} ${p1[0]},${p1[1]} ${p2[0]},${p2[1]} ${p3[0]},${p3[1]}`}
-                  fill={renderColor(state.F[idx])}
+                  fill={renderColor(viewState.F[idx])}
                   stroke="#09090B"
                   strokeWidth="2"
                   strokeLinejoin="round"
@@ -243,7 +342,7 @@ export function F2LPainter() {
                 <polygon
                   key={`r-${idx}`}
                   points={`${p0[0]},${p0[1]} ${p1[0]},${p1[1]} ${p2[0]},${p2[1]} ${p3[0]},${p3[1]}`}
-                  fill={renderColor(state.R[idx])}
+                  fill={renderColor(viewState.R[idx])}
                   stroke="#09090B"
                   strokeWidth="2"
                   strokeLinejoin="round"
@@ -254,7 +353,7 @@ export function F2LPainter() {
             })}
           </svg>
           <p className="text-[11px] text-[var(--text-muted)]">
-            Góc nhìn khe <span className="font-mono font-bold text-[var(--text-primary)]">{slot}</span> — Chạm vào ô để tô màu đã chọn
+            Góc nhìn khe <span className="font-mono font-bold text-[var(--text-primary)]">{slot}</span> ({slotInfo.leftName} – {slotInfo.rightName}) · Chạm ô để tô màu
           </p>
         </div>
 
@@ -280,10 +379,142 @@ export function F2LPainter() {
             </label>
           ))}
         </div>
+
+        {/* Primary Action Button */}
+        <button
+          type="button"
+          onClick={handleFindOptimal}
+          className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent-primary)] px-4 py-3 text-sm font-semibold text-[var(--accent-contrast)] shadow-xs transition hover:opacity-90"
+        >
+          <i className="fa-solid fa-wand-magic-sparkles" />
+          <span>Tìm lời giải ngắn nhất</span>
+        </button>
+
+        {errorMsg && (
+          <div className="mt-3 flex items-start gap-2.5 rounded-xl border border-red-500/40 bg-red-500/10 p-3 text-xs text-red-500">
+            <i className="fa-solid fa-circle-exclamation mt-0.5 shrink-0" />
+            <span>{errorMsg}</span>
+          </div>
+        )}
       </div>
 
-      {/* Right: 3-Level Analysis Output */}
+      {/* Right: Optimal Solution + 3D + 3-Level Analysis Output */}
       <div className="space-y-4 lg:col-span-5">
+        {solveOutput && (
+          <div className="rounded-2xl border border-emerald-500/40 bg-[var(--bg-card)] p-5 shadow-xs">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold uppercase tracking-wider text-emerald-500">
+                <i className="fa-solid fa-bolt mr-1.5" />
+                {solveOutput.sourceLabel}
+              </span>
+              <span className="rounded-lg bg-emerald-500/15 px-2.5 py-0.5 font-mono text-xs font-bold text-emerald-500">
+                {solveOutput.optimalMetrics.htm} bước HTM · {solveOutput.optimalMetrics.qtm} QTM
+              </span>
+            </div>
+
+            <div className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 p-3">
+              <p className="font-mono text-base font-bold tracking-wide text-[var(--text-primary)]">
+                {solveOutput.optimalAlg}
+              </p>
+              <button
+                type="button"
+                onClick={() => handleCopy(solveOutput.optimalAlg)}
+                className="shrink-0 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              >
+                <i
+                  className={
+                    copiedAlg === solveOutput.optimalAlg
+                      ? "fa-solid fa-check mr-1 text-emerald-500"
+                      : "fa-solid fa-copy mr-1"
+                  }
+                />
+                {copiedAlg === solveOutput.optimalAlg ? "Đã chép" : "Chép công thức"}
+              </button>
+            </div>
+
+            {/* Fingertrick-friendly alternatives */}
+            {solveOutput.fingertrickAlgs.length > 0 && (
+              <div className="mt-3 space-y-2">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                  Gợi ý thuận tay (Fingertrick-friendly)
+                </p>
+                {solveOutput.fingertrickAlgs.map((alt) => (
+                  <div
+                    key={alt.alg}
+                    className="flex flex-col gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/30 p-2.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-[var(--text-secondary)]">
+                        {alt.label} ({alt.metrics.htm} bước)
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setActive3DAlg(alt.alg)}
+                          className={`rounded-md px-2 py-0.5 text-[11px] font-semibold transition ${
+                            active3DAlg === alt.alg
+                              ? "bg-[var(--accent-primary)] text-[var(--accent-contrast)]"
+                              : "bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                          }`}
+                        >
+                          <i className="fa-solid fa-cube mr-1" />
+                          Mô phỏng
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleCopy(alt.alg)}
+                          className="rounded-md border border-[var(--border-subtle)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                        >
+                          <i
+                            className={
+                              copiedAlg === alt.alg
+                                ? "fa-solid fa-check text-emerald-500"
+                                : "fa-solid fa-copy"
+                            }
+                          />
+                        </button>
+                      </div>
+                    </div>
+                    <p className="font-mono text-xs font-bold text-[var(--text-primary)]">
+                      {alt.alg}
+                    </p>
+                    {alt.note && (
+                      <p className="text-[11px] text-[var(--text-muted)]">{alt.note}</p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* Inline 3D Simulation */}
+            <div className="mt-4">
+              <div className="mb-1.5 flex items-center justify-between">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                  Mô phỏng 3D ({bottomColor === "D" ? "Đáy Trắng · Đỉnh Vàng" : "Đáy Vàng · Đỉnh Trắng"})
+                </span>
+                {active3DAlg !== solveOutput.optimalAlg &&
+                  solveOutput.optimalAlg !== "(Đã giải sẵn)" && (
+                    <button
+                      type="button"
+                      onClick={() => setActive3DAlg(solveOutput.optimalAlg)}
+                      className="text-[11px] font-medium text-emerald-500 hover:underline"
+                    >
+                      Quay lại lời giải ngắn nhất
+                    </button>
+                  )}
+              </div>
+              <TwistyCube
+                key={`f2l-3d-${bottomColor}-${active3DAlg}`}
+                alg={active3DAlg}
+                setupAlg={active3DAlg ? invertAlg(active3DAlg) : ""}
+                stickering="F2L"
+                orientation={bottomColor === "D" ? "cfop" : "wca"}
+                height={230}
+              />
+            </div>
+          </div>
+        )}
+
         <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5">
           <h3 className="text-sm font-bold uppercase tracking-wider text-[var(--text-muted)]">
             Kết quả phân tích 3 cấp độ
@@ -296,7 +527,7 @@ export function F2LPainter() {
                 Chưa đủ thông tin cặp F2L mục tiêu
               </p>
               <p className="mt-1 text-xs text-[var(--text-muted)]">
-                Hãy tô đủ 3 ô của viên góc (Trắng - Xanh lá - Đỏ) và 2 ô của viên cạnh (Xanh lá - Đỏ), hoặc bấm &ldquo;Mẫu ngẫu nhiên&rdquo;.
+                Hãy tô ít nhất 1 ô màu của viên góc ({slotInfo.cornerColors}) hoặc viên cạnh ({slotInfo.edgeColors}), rồi bấm &ldquo;Tìm lời giải ngắn nhất&rdquo;.
               </p>
             </div>
           ) : (

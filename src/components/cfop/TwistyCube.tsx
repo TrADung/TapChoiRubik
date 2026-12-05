@@ -11,6 +11,7 @@ interface TwistyCubeProps {
   setupAlg?: string;
   facelets?: string;
   stickering?: StickeringMode;
+  size?: 2 | 3 | 4 | 5 | 6;
   tempo?: number;
   loop?: boolean;
   autoPlay?: boolean;
@@ -30,18 +31,28 @@ interface ParsedMove {
 const MUTED_HEX = 0x27272a;
 const BODY_HEX = 0x111114;
 
-function parseAlg(algStr: string): ParsedMove[] {
+function getCoordsForSize(size: number): number[] {
+  return Array.from({ length: size }, (_, i) => i - (size - 1) / 2);
+}
+
+function parseAlg(algStr: string, size = 3): ParsedMove[] {
   if (!algStr || !algStr.trim()) return [];
   const cleaned = algStr.replace(/[()[\]]/g, " ").trim();
   const tokens = cleaned.split(/\s+/).filter(Boolean);
   const moves: ParsedMove[] = [];
+  const coords = getCoordsForSize(size);
 
   for (const tok of tokens) {
-    const match = tok.match(/^([RLUDFBMESxyz]|Rw|Lw|Uw|Dw|Fw|Bw)(2'|2|')?$/);
+    const match = tok.match(/^(\d+)?([RLUDFBMESxyz])(w)?(2'|2|')?$/);
     if (!match) continue;
 
-    const face = match[1];
-    const mod = match[2] ?? "";
+    const prefixNum = match[1] ? parseInt(match[1], 10) : null;
+    const rawFace = match[2];
+    const hasW =
+      Boolean(match[3]) ||
+      (rawFace >= "a" && rawFace <= "z" && !"xyz".includes(rawFace));
+    const face = rawFace.toUpperCase();
+    const mod = match[4] ?? "";
 
     let mult = 1;
     if (mod === "'") mult = -1;
@@ -51,113 +62,91 @@ function parseAlg(algStr: string): ParsedMove[] {
     let layers: number[] = [];
     let baseAngle = -Math.PI / 2;
 
+    const depth = prefixNum ?? (hasW ? 2 : 1);
+    const isSingleInner = Boolean(prefixNum && !hasW);
+
+    const posLayers = () =>
+      isSingleInner
+        ? [coords[size - depth]].filter((v) => v !== undefined)
+        : coords.slice(Math.max(0, size - depth));
+    const negLayers = () =>
+      isSingleInner
+        ? [coords[depth - 1]].filter((v) => v !== undefined)
+        : coords.slice(0, Math.min(size, depth));
+
     switch (face) {
       case "R":
         axis = "x";
-        layers = [1];
-        baseAngle = -Math.PI / 2;
-        break;
-      case "r":
-      case "Rw":
-        axis = "x";
-        layers = [0, 1];
+        layers = posLayers();
         baseAngle = -Math.PI / 2;
         break;
       case "L":
         axis = "x";
-        layers = [-1];
-        baseAngle = Math.PI / 2;
-        break;
-      case "l":
-      case "Lw":
-        axis = "x";
-        layers = [-1, 0];
+        layers = negLayers();
         baseAngle = Math.PI / 2;
         break;
       case "M":
         axis = "x";
-        layers = [0];
+        layers = size % 2 === 1 ? [0] : [];
         baseAngle = Math.PI / 2;
         break;
-      case "x":
+      case "X":
         axis = "x";
-        layers = [-1, 0, 1];
+        layers = [...coords];
         baseAngle = -Math.PI / 2;
         break;
 
       case "U":
         axis = "y";
-        layers = [1];
-        baseAngle = -Math.PI / 2;
-        break;
-      case "u":
-      case "Uw":
-        axis = "y";
-        layers = [0, 1];
+        layers = posLayers();
         baseAngle = -Math.PI / 2;
         break;
       case "D":
         axis = "y";
-        layers = [-1];
-        baseAngle = Math.PI / 2;
-        break;
-      case "d":
-      case "Dw":
-        axis = "y";
-        layers = [-1, 0];
+        layers = negLayers();
         baseAngle = Math.PI / 2;
         break;
       case "E":
         axis = "y";
-        layers = [0];
+        layers = size % 2 === 1 ? [0] : [];
         baseAngle = Math.PI / 2;
         break;
-      case "y":
+      case "Y":
         axis = "y";
-        layers = [-1, 0, 1];
+        layers = [...coords];
         baseAngle = -Math.PI / 2;
         break;
 
       case "F":
         axis = "z";
-        layers = [1];
-        baseAngle = -Math.PI / 2;
-        break;
-      case "f":
-      case "Fw":
-        axis = "z";
-        layers = [0, 1];
+        layers = posLayers();
         baseAngle = -Math.PI / 2;
         break;
       case "B":
         axis = "z";
-        layers = [-1];
-        baseAngle = Math.PI / 2;
-        break;
-      case "b":
-      case "Bw":
-        axis = "z";
-        layers = [-1, 0];
+        layers = negLayers();
         baseAngle = Math.PI / 2;
         break;
       case "S":
         axis = "z";
-        layers = [0];
+        layers = size % 2 === 1 ? [0] : [];
         baseAngle = -Math.PI / 2;
         break;
-      case "z":
+      case "Z":
         axis = "z";
-        layers = [-1, 0, 1];
+        layers = [...coords];
         baseAngle = -Math.PI / 2;
         break;
     }
 
-    moves.push({
-      raw: tok,
-      axis,
-      layers,
-      angle: baseAngle * mult,
-    });
+    if (layers.length > 0) {
+      moves.push({
+        raw: tok,
+        axis,
+        layers,
+        angle: baseAngle * mult,
+      });
+    }
   }
 
   return moves;
@@ -175,6 +164,7 @@ export function TwistyCube({
   setupAlg = "",
   facelets,
   stickering = "full",
+  size = 3,
   tempo = 1,
   loop = false,
   autoPlay = false,
@@ -188,8 +178,8 @@ export function TwistyCube({
   const [localTempo, setLocalTempo] = useState(tempo);
   const [stepIdx, setStepIdx] = useState(0);
 
-  const parsedAlg = useMemo(() => parseAlg(alg), [alg]);
-  const parsedSetup = useMemo(() => parseAlg(setupAlg), [setupAlg]);
+  const parsedAlg = useMemo(() => parseAlg(alg, size), [alg, size]);
+  const parsedSetup = useMemo(() => parseAlg(setupAlg, size), [setupAlg, size]);
 
   const engineRef = useRef<{
     cubies: THREE.Group[];
@@ -261,6 +251,9 @@ export function TwistyCube({
 
     const cubeRoot = new THREE.Group();
     const pivot = new THREE.Group();
+    const scaleFactor = 3 / size;
+    cubeRoot.scale.setScalar(scaleFactor);
+    pivot.scale.setScalar(scaleFactor);
     scene.add(cubeRoot);
     scene.add(pivot);
 
@@ -358,11 +351,26 @@ export function TwistyCube({
       return baseHex;
     };
 
+    const coords = getCoordsForSize(size);
+    const minCoord = coords[0];
+    const maxCoord = coords[coords.length - 1];
     const cubies: THREE.Group[] = [];
 
-    for (let x = -1; x <= 1; x++) {
-      for (let y = -1; y <= 1; y++) {
-        for (let z = -1; z <= 1; z++) {
+    for (const x of coords) {
+      for (const y of coords) {
+        for (const z of coords) {
+          // Skip completely interior cubies for 4x4, 5x5, 6x6 for performance
+          if (
+            x > minCoord &&
+            x < maxCoord &&
+            y > minCoord &&
+            y < maxCoord &&
+            z > minCoord &&
+            z < maxCoord
+          ) {
+            continue;
+          }
+
           const cubie = new THREE.Group();
           cubie.position.set(x, y, z);
 
@@ -375,7 +383,12 @@ export function TwistyCube({
             rot: [number, number, number]
           ) => {
             const mat = new THREE.MeshStandardMaterial({
-              color: getStickerColor(x, y, z, face),
+              color:
+                size === 3
+                  ? getStickerColor(x, y, z, face)
+                  : stickering === "OLL" && y === maxCoord && face !== "U"
+                    ? MUTED_HEX
+                    : palette[face],
               roughness: 0.25,
               metalness: 0.02,
             });
@@ -385,12 +398,12 @@ export function TwistyCube({
             cubie.add(mesh);
           };
 
-          if (y === 1) addSticker("U", [0, 0.486, 0], [-Math.PI / 2, 0, 0]);
-          if (y === -1) addSticker("D", [0, -0.486, 0], [Math.PI / 2, 0, 0]);
-          if (z === 1) addSticker("F", [0, 0, 0.486], [0, 0, 0]);
-          if (z === -1) addSticker("B", [0, 0, -0.486], [0, Math.PI, 0]);
-          if (x === 1) addSticker("R", [0.486, 0, 0], [0, Math.PI / 2, 0]);
-          if (x === -1) addSticker("L", [-0.486, 0, 0], [0, -Math.PI / 2, 0]);
+          if (y === maxCoord) addSticker("U", [0, 0.486, 0], [-Math.PI / 2, 0, 0]);
+          if (y === minCoord) addSticker("D", [0, -0.486, 0], [Math.PI / 2, 0, 0]);
+          if (z === maxCoord) addSticker("F", [0, 0, 0.486], [0, 0, 0]);
+          if (z === minCoord) addSticker("B", [0, 0, -0.486], [0, Math.PI, 0]);
+          if (x === maxCoord) addSticker("R", [0.486, 0, 0], [0, Math.PI / 2, 0]);
+          if (x === minCoord) addSticker("L", [-0.486, 0, 0], [0, -Math.PI / 2, 0]);
 
           cubeRoot.add(cubie);
           cubies.push(cubie);
@@ -398,11 +411,14 @@ export function TwistyCube({
       }
     }
 
+    const coordOffset = size % 2 === 0 ? 0.5 : 0;
+    const snapCoord = (v: number) => Math.round(v - coordOffset) + coordOffset;
+
     const snapCubie = (c: THREE.Group) => {
       c.position.set(
-        Math.round(c.position.x),
-        Math.round(c.position.y),
-        Math.round(c.position.z)
+        snapCoord(c.position.x),
+        snapCoord(c.position.y),
+        snapCoord(c.position.z)
       );
       const euler = new THREE.Euler().setFromQuaternion(c.quaternion, "XYZ");
       const snapAngle = (a: number) =>
@@ -411,9 +427,12 @@ export function TwistyCube({
       c.quaternion.setFromEuler(euler);
     };
 
+    const matchLayer = (posVal: number, layers: number[]) =>
+      layers.some((l) => Math.abs(posVal - l) < 0.15);
+
     const applyInstantMove = (move: ParsedMove) => {
       const selected = cubies.filter((c) =>
-        move.layers.includes(Math.round(c.position[move.axis]))
+        matchLayer(c.position[move.axis], move.layers)
       );
       pivot.rotation.set(0, 0, 0);
       pivot.updateMatrixWorld();
@@ -429,9 +448,19 @@ export function TwistyCube({
 
     const resetToSetup = () => {
       let idx = 0;
-      for (let x = -1; x <= 1; x++) {
-        for (let y = -1; y <= 1; y++) {
-          for (let z = -1; z <= 1; z++) {
+      for (const x of coords) {
+        for (const y of coords) {
+          for (const z of coords) {
+            if (
+              x > minCoord &&
+              x < maxCoord &&
+              y > minCoord &&
+              y < maxCoord &&
+              z > minCoord &&
+              z < maxCoord
+            ) {
+              continue;
+            }
             const c = cubies[idx++];
             c.position.set(x, y, z);
             c.rotation.set(0, 0, 0);
@@ -450,7 +479,7 @@ export function TwistyCube({
 
     const startAnimatedMove = (move: ParsedMove, onComplete: () => void) => {
       const selected = cubies.filter((c) =>
-        move.layers.includes(Math.round(c.position[move.axis]))
+        matchLayer(c.position[move.axis], move.layers)
       );
       pivot.rotation.set(0, 0, 0);
       pivot.updateMatrixWorld();
@@ -576,7 +605,7 @@ export function TwistyCube({
       engineRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [parsedAlg, parsedSetup, facelets, stickering, height, autoPlay, loop, orientation]);
+  }, [parsedAlg, parsedSetup, facelets, stickering, size, height, autoPlay, loop, orientation]);
 
   const finishCurrentAnimImmediately = useCallback(() => {
     const eng = engineRef.current;

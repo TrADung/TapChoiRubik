@@ -3,8 +3,11 @@
 import React, { useMemo, useState } from "react";
 import { FaceKey, WCA_COLORS } from "@/lib/colors";
 import { matchOll, matchPll } from "@/lib/solvers/llMatcher";
+import { countAlgMetrics } from "@/lib/solvers/f2lSolver";
+import { invertAlg } from "@/lib/solvers/cubeState";
 import { ColorPalette } from "./ColorPalette";
 import { CaseModal3D } from "../cfop/CaseModal3D";
+import { TwistyCube } from "../cfop/TwistyCube";
 import { CfopCase } from "@/data/cfop/types";
 
 export function LastLayerPainter() {
@@ -20,6 +23,9 @@ export function LastLayerPainter() {
     Array(12).fill("F")
   );
   const [modalCase, setModalCase] = useState<CfopCase | null>(null);
+  const [llError, setLlError] = useState<string | null>(null);
+  const [llConfirmed, setLlConfirmed] = useState(false);
+  const [copiedLl, setCopiedLl] = useState(false);
 
   const matchResult = useMemo(() => {
     if (mode === "oll") {
@@ -27,6 +33,46 @@ export function LastLayerPainter() {
     }
     return matchPll(side12);
   }, [mode, uFace, side12]);
+
+  const handleFindLL = () => {
+    if (mode === "oll") {
+      const yellowCount =
+        uFace.filter((c) => c === "U").length +
+        side12.filter((c) => c === "U").length;
+      if (yellowCount === 9 && uFace.every((c) => c === "U")) {
+        setLlError("Mặt Vàng đã hoàn thành sẵn (không cần công thức OLL).");
+        setLlConfirmed(false);
+        return;
+      }
+      if (yellowCount > 9) {
+        setLlError("Số ô màu Vàng vượt quá 9 ô hợp lệ. Vui lòng kiểm tra lại.");
+        setLlConfirmed(false);
+        return;
+      }
+      if (!matchResult) {
+        setLlError("Trường hợp OLL không hợp lệ (sai quy tắc định hướng cạnh/góc). Hãy kiểm tra lại các ô Vàng.");
+        setLlConfirmed(false);
+        return;
+      }
+    } else {
+      const counts: Record<string, number> = { F: 0, R: 0, B: 0, L: 0 };
+      for (const c of side12) {
+        if (c in counts) counts[c]++;
+      }
+      if (counts.F !== 3 || counts.R !== 3 || counts.B !== 3 || counts.L !== 3) {
+        setLlError("Mỗi màu viền (Xanh lá, Đỏ, Xanh dương, Cam) phải xuất hiện đúng 3 lần ở tầng trên.");
+        setLlConfirmed(false);
+        return;
+      }
+      if (!matchResult) {
+        setLlError("Hoán vị PLL không hợp lệ (hoặc tầng trên đã giải sẵn). Hãy kiểm tra lại 12 ô viền.");
+        setLlConfirmed(false);
+        return;
+      }
+    }
+    setLlError(null);
+    setLlConfirmed(true);
+  };
 
   const paintU = (idx: number) => {
     if (idx === 4) return;
@@ -55,6 +101,8 @@ export function LastLayerPainter() {
 
   const switchMode = (nextMode: "oll" | "pll") => {
     setMode(nextMode);
+    setLlError(null);
+    setLlConfirmed(false);
     if (nextMode === "oll") {
       setActiveColor("U");
       const u: FaceKey[] = Array(9).fill("X");
@@ -202,6 +250,23 @@ export function LastLayerPainter() {
             ))}
           </div>
         </div>
+
+        {/* Primary Action Button */}
+        <button
+          type="button"
+          onClick={handleFindLL}
+          className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent-primary)] px-4 py-3 text-sm font-semibold text-[var(--accent-contrast)] shadow-xs transition hover:opacity-90"
+        >
+          <i className="fa-solid fa-wand-magic-sparkles" />
+          <span>Tìm lời giải ngắn nhất</span>
+        </button>
+
+        {llError && (
+          <div className="mt-3 flex items-start gap-2.5 rounded-xl border border-red-500/40 bg-red-500/10 p-3 text-xs text-red-500">
+            <i className="fa-solid fa-circle-exclamation mt-0.5 shrink-0" />
+            <span>{llError}</span>
+          </div>
+        )}
       </div>
 
       {/* Right: Match Output */}
@@ -218,38 +283,97 @@ export function LastLayerPainter() {
                 Chưa khớp trường hợp {mode.toUpperCase()} nào
               </p>
               <p className="mt-1 text-xs text-[var(--text-muted)]">
-                Tiếp tục tô đúng số lượng ô Vàng (với OLL) hoặc 12 thanh màu viền (với PLL).
+                Tiếp tục tô đúng số lượng ô Vàng (với OLL) hoặc 12 thanh màu viền (với PLL), rồi bấm &ldquo;Tìm lời giải ngắn nhất&rdquo;.
               </p>
             </div>
           ) : (
             <div className="mt-4 space-y-4">
-              <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/5 p-4">
-                <div className="flex items-center justify-between">
-                  <span className="font-mono text-base font-bold text-emerald-500">
-                    {matchResult.caseItem.code}
-                  </span>
-                  {matchResult.auf && (
-                    <span className="rounded-lg border border-[var(--border-subtle)] px-2 py-0.5 font-mono text-xs">
-                      AUF: {matchResult.auf}
-                    </span>
-                  )}
-                </div>
-                <p className="mt-1 text-sm font-medium text-[var(--text-primary)]">
-                  {matchResult.caseItem.name}
-                </p>
-                <div className="mt-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-3 font-mono text-sm font-bold text-[var(--text-primary)]">
-                  {matchResult.auf ? `${matchResult.auf} ` : ""}
-                  {matchResult.caseItem.alg}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setModalCase(matchResult.caseItem)}
-                  className="mt-3 w-full rounded-xl bg-[var(--accent-primary)] py-2 text-xs font-semibold text-[var(--accent-contrast)] hover:opacity-90"
-                >
-                  <i className="fa-solid fa-cube mr-1.5" />
-                  Xem mô phỏng 3D
-                </button>
-              </div>
+              {(() => {
+                const fullAlg = `${matchResult.auf ? `${matchResult.auf} ` : ""}${matchResult.caseItem.alg}`;
+                const metrics = countAlgMetrics(fullAlg);
+                const altAlgs = matchResult.caseItem.altAlgs.slice(0, 2);
+                return (
+                  <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/5 p-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-base font-bold text-emerald-500">
+                        {matchResult.caseItem.code}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        {matchResult.auf && (
+                          <span className="rounded-lg border border-[var(--border-subtle)] px-2 py-0.5 font-mono text-xs">
+                            AUF: {matchResult.auf}
+                          </span>
+                        )}
+                        <span className="rounded-lg bg-emerald-500/15 px-2 py-0.5 font-mono text-xs font-bold text-emerald-500">
+                          {metrics.htm} bước · {metrics.qtm} QTM
+                        </span>
+                      </div>
+                    </div>
+                    <p className="mt-1 text-sm font-medium text-[var(--text-primary)]">
+                      {matchResult.caseItem.name}
+                    </p>
+                    <div className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-3">
+                      <span className="font-mono text-sm font-bold text-[var(--text-primary)]">
+                        {fullAlg}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(fullAlg);
+                          setCopiedLl(true);
+                          setTimeout(() => setCopiedLl(false), 1200);
+                        }}
+                        className="shrink-0 rounded-lg border border-[var(--border-subtle)] px-2.5 py-1 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      >
+                        <i
+                          className={
+                            copiedLl
+                              ? "fa-solid fa-check mr-1 text-emerald-500"
+                              : "fa-solid fa-copy mr-1"
+                          }
+                        />
+                        {copiedLl ? "Đã chép" : "Chép"}
+                      </button>
+                    </div>
+
+                    {altAlgs.length > 0 && (
+                      <div className="mt-2.5 space-y-1">
+                        <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                          Công thức thuận tay khác:
+                        </span>
+                        {altAlgs.map((alt) => (
+                          <p
+                            key={alt}
+                            className="rounded-lg bg-[var(--bg-card)]/70 px-2.5 py-1.5 font-mono text-xs text-[var(--text-secondary)]"
+                          >
+                            {matchResult.auf ? `${matchResult.auf} ` : ""}{alt}
+                          </p>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className="mt-3">
+                      <TwistyCube
+                        key={`ll-3d-${mode}-${fullAlg}-${llConfirmed ? "1" : "0"}`}
+                        alg={fullAlg}
+                        setupAlg={invertAlg(fullAlg)}
+                        stickering={mode === "oll" ? "OLL" : "PLL"}
+                        orientation="cfop"
+                        height={220}
+                      />
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setModalCase(matchResult.caseItem)}
+                      className="mt-3 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] py-2 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]"
+                    >
+                      <i className="fa-solid fa-expand mr-1.5" />
+                      Mở rộng xem 3D &amp; toàn bộ biến thể
+                    </button>
+                  </div>
+                );
+              })()}
             </div>
           )}
         </div>

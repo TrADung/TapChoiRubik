@@ -7,7 +7,7 @@ import { useTheme } from "./ThemeProvider";
 import { BrandLogo } from "@/components/common/BrandLogo";
 
 const NAV_ITEMS = [
-  { href: "/", label: "Học CFOP", icon: "fa-solid fa-layer-group" },
+  { href: "/", label: "Học Rubik", icon: "fa-solid fa-layer-group" },
   { href: "/ky-hieu", label: "Ký hiệu 3D", icon: "fa-solid fa-cube" },
   { href: "/tu-ve", label: "Tự vẽ & Giải", icon: "fa-solid fa-paintbrush" },
   { href: "/bam-gio", label: "Bấm giờ", icon: "fa-solid fa-stopwatch" },

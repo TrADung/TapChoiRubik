@@ -19,40 +19,20 @@ import {
 import { solveFromScramble } from "@/lib/solvers/kociemba";
 import { ScrambleNet2D } from "./ScrambleNet2D";
 import { OrientationGuide } from "@/components/common/OrientationGuide";
+import {
+  PUZZLE_LIST,
+  PUZZLE_META,
+  PuzzleType,
+  generateWcaPuzzleScramble,
+} from "@/lib/puzzles/nxnCube";
 
 type TimerPhase = "idle" | "inspecting" | "holding" | "ready" | "running";
 
-const STORAGE_KEY = "tapchoirubik-timer-solves-v1";
+const STORAGE_KEY_BASE = "tapchoirubik-timer-solves-v1";
+const PUZZLE_STORAGE_KEY = "tapchoirubik-timer-puzzle-v1";
 
-function generateFallbackScramble(len = 21): string {
-  const faces = ["U", "D", "R", "L", "F", "B"];
-  const mods = ["", "'", "2"];
-  const res: string[] = [];
-  let lastFace = -1;
-  let secondLastFace = -1;
-  for (let i = 0; i < len; i++) {
-    let f = Math.floor(Math.random() * 6);
-    while (
-      f === lastFace ||
-      (secondLastFace !== -1 && (f ^ 1) === lastFace && f === secondLastFace)
-    ) {
-      f = Math.floor(Math.random() * 6);
-    }
-    secondLastFace = lastFace;
-    lastFace = f;
-    res.push(faces[f] + mods[Math.floor(Math.random() * 3)]);
-  }
-  return res.join(" ");
-}
-
-async function generateWcaScramble(): Promise<string> {
-  try {
-    const { randomScrambleForEvent } = await import("cubing/scramble");
-    const alg = await randomScrambleForEvent("333");
-    return alg.toString();
-  } catch {
-    return generateFallbackScramble(21);
-  }
+function getStorageKey(puzzle: PuzzleType): string {
+  return puzzle === "3x3" ? STORAGE_KEY_BASE : `${STORAGE_KEY_BASE}-${puzzle}`;
 }
 
 async function fireConfetti() {
@@ -69,6 +49,7 @@ async function fireConfetti() {
 }
 
 export function TimerWorkspace() {
+  const [puzzle, setPuzzle] = useState<PuzzleType>("3x3");
   const [solves, setSolves] = useState<SolveRecord[]>([]);
   const [hydrated, setHydrated] = useState(false);
   const [scramble, setScramble] = useState<string>("");
@@ -101,13 +82,24 @@ export function TimerWorkspace() {
     phaseRef.current = phase;
   }, [phase]);
 
-  // Load saved solves & initial WCA scramble
+  // Load saved puzzle & solves on mount
   useEffect(() => {
     let active = true;
+    let initialPuzzle: PuzzleType = "3x3";
+    try {
+      const savedPuzzle = localStorage.getItem(PUZZLE_STORAGE_KEY) as PuzzleType | null;
+      if (savedPuzzle && PUZZLE_LIST.includes(savedPuzzle)) {
+        initialPuzzle = savedPuzzle;
+      }
+    } catch {
+      // ignore
+    }
+
     queueMicrotask(() => {
       if (!active) return;
+      setPuzzle(initialPuzzle);
       try {
-        const raw = localStorage.getItem(STORAGE_KEY);
+        const raw = localStorage.getItem(getStorageKey(initialPuzzle));
         if (raw) {
           const parsed = JSON.parse(raw) as SolveRecord[];
           if (Array.isArray(parsed)) setSolves(parsed);
@@ -117,7 +109,7 @@ export function TimerWorkspace() {
       }
       setHydrated(true);
     });
-    generateWcaScramble().then((s) => {
+    generateWcaPuzzleScramble(initialPuzzle).then((s) => {
       if (active) setScramble(s);
     });
     return () => {
@@ -128,20 +120,50 @@ export function TimerWorkspace() {
   useEffect(() => {
     if (!hydrated) return;
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(solves));
+      localStorage.setItem(getStorageKey(puzzle), JSON.stringify(solves));
     } catch {
       // ignore
     }
-  }, [solves, hydrated]);
+  }, [solves, hydrated, puzzle]);
 
   const stats = useMemo(() => computeSessionStats(solves), [solves]);
 
-  const refreshScramble = useCallback(async () => {
-    setHintOpen(false);
-    setHintSolution("");
-    const next = await generateWcaScramble();
-    setScramble(next);
-  }, []);
+  const refreshScramble = useCallback(
+    async (targetPuzzle?: PuzzleType) => {
+      const activePuzzle = targetPuzzle ?? puzzle;
+      setHintOpen(false);
+      setHintSolution("");
+      const next = await generateWcaPuzzleScramble(activePuzzle);
+      setScramble(next);
+    },
+    [puzzle],
+  );
+
+  const switchPuzzle = useCallback(
+    (nextPuzzle: PuzzleType) => {
+      if (nextPuzzle === puzzle || phaseRef.current === "running") return;
+      setPuzzle(nextPuzzle);
+      setElapsedMs(0);
+      setPbBadge(null);
+      setSelectedSolveId(null);
+      setHintOpen(false);
+      setHintSolution("");
+      try {
+        localStorage.setItem(PUZZLE_STORAGE_KEY, nextPuzzle);
+        const raw = localStorage.getItem(getStorageKey(nextPuzzle));
+        if (raw) {
+          const parsed = JSON.parse(raw) as SolveRecord[];
+          setSolves(Array.isArray(parsed) ? parsed : []);
+        } else {
+          setSolves([]);
+        }
+      } catch {
+        setSolves([]);
+      }
+      refreshScramble(nextPuzzle);
+    },
+    [puzzle, refreshScramble],
+  );
 
   const toggleHint = () => {
     if (hintOpen) {
@@ -297,6 +319,22 @@ export function TimerWorkspace() {
     }
   }, [startTimer, inspectionEnabled]);
 
+  const cancelHold = useCallback(() => {
+    if (holdTimerRef.current) {
+      clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+    const cur = phaseRef.current;
+    if (cur === "holding" || cur === "ready") {
+      const backTo =
+        inspectionEnabled && inspectionStartRef.current > 0
+          ? "inspecting"
+          : "idle";
+      setPhase(backTo);
+      phaseRef.current = backTo;
+    }
+  }, [inspectionEnabled]);
+
   // Keyboard listeners (Spacebar hold + any key stop + Esc close modal)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -389,19 +427,21 @@ export function TimerWorkspace() {
     if (idx === -1) return null;
     const record = solves[idx];
     let optimalSol = "";
-    try {
-      optimalSol = record.scramble
-        ? solveFromScramble(record.scramble) || "(Đã giải sẵn)"
-        : "";
-    } catch {
-      optimalSol = "Không thể tính lời giải cho scramble này.";
+    if (puzzle === "3x3") {
+      try {
+        optimalSol = record.scramble
+          ? solveFromScramble(record.scramble) || "(Đã giải sẵn)"
+          : "";
+      } catch {
+        optimalSol = "Không thể tính lời giải cho scramble này.";
+      }
     }
     return {
       record,
       num: solves.length - idx,
       optimalSol,
     };
-  }, [selectedSolveId, solves]);
+  }, [selectedSolveId, solves, puzzle]);
 
   const timerColorClass =
     phase === "holding"
@@ -431,8 +471,16 @@ export function TimerWorkspace() {
     ? hintSolution.trim().split(/\s+/).filter(Boolean).length
     : 0;
 
+  const puzzleSize = PUZZLE_META[puzzle].size;
+  const scrambleTextClass =
+    puzzle === "6x6" || puzzle === "5x5"
+      ? "mt-1.5 max-h-[84px] overflow-y-auto font-mono text-xs font-semibold leading-snug tracking-wide text-[var(--text-primary)] sm:max-h-none sm:text-sm"
+      : puzzle === "4x4"
+        ? "mt-1.5 max-h-[84px] overflow-y-auto font-mono text-xs font-semibold leading-snug tracking-wide text-[var(--text-primary)] sm:max-h-none sm:text-base"
+        : "mt-1.5 font-mono text-sm font-bold tracking-wide text-[var(--text-primary)] sm:text-xl";
+
   return (
-    <div className="relative flex flex-col lg:flex-row lg:h-[calc(100dvh-64px)] lg:overflow-hidden">
+    <div className="relative flex h-[calc(100dvh-56px)] flex-col overflow-hidden lg:flex-row">
       {/* Left Sidebar (Desktop) / Drawer (Mobile) */}
       <aside
         className={`${
@@ -449,7 +497,7 @@ export function TimerWorkspace() {
           <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-3">
             <div>
               <h2 className="text-sm font-bold text-[var(--text-primary)]">
-                Thống kê Session
+                Thống kê Session · {PUZZLE_META[puzzle].shortLabel}
               </h2>
               <p className="font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
                 Solves: {stats.validCount}/{stats.totalCount} · Mean:{" "}
@@ -611,12 +659,13 @@ export function TimerWorkspace() {
       </aside>
 
       {/* Main Timer Workspace */}
-      <div className="relative flex flex-1 flex-col justify-between p-4 sm:p-6">
+      <div className="relative flex min-h-0 flex-1 flex-col p-3 sm:p-6">
         {/* Top Scramble Bar */}
-        <div className="mx-auto flex w-full max-w-4xl flex-col items-center">
+        <div className="mx-auto flex w-full max-w-4xl shrink-0 flex-col items-center">
           <div className="flex w-full items-center justify-between gap-2 lg:hidden">
             <button
               type="button"
+              onPointerDown={(e) => e.stopPropagation()}
               onClick={() => setMobileDrawerOpen(true)}
               className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)]"
             >
@@ -625,6 +674,7 @@ export function TimerWorkspace() {
             </button>
             <button
               type="button"
+              onPointerDown={(e) => e.stopPropagation()}
               onClick={() => setInspectionEnabled((v) => !v)}
               className={`rounded-xl border px-3 py-1.5 text-xs font-semibold ${
                 inspectionEnabled
@@ -637,56 +687,86 @@ export function TimerWorkspace() {
             </button>
           </div>
 
-          <div className="mt-2 flex w-full flex-col items-center rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] px-4 py-3.5 text-center shadow-xs sm:px-6">
-            <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-              <span>WCA 3x3x3 Scramble</span>
-              <button
-                type="button"
-                onClick={refreshScramble}
-                title="Tạo scramble mới"
-                className="rounded-md px-1.5 py-0.5 text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
-              >
-                <i className="fa-solid fa-rotate-right" />
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  navigator.clipboard?.writeText(scramble);
-                  setCopiedScramble(true);
-                  setTimeout(() => setCopiedScramble(false), 1200);
-                }}
-                title="Chép scramble"
-                className="rounded-md px-1.5 py-0.5 text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
-              >
-                <i
-                  className={
-                    copiedScramble
-                      ? "fa-solid fa-check text-emerald-500"
-                      : "fa-solid fa-copy"
-                  }
-                />
-              </button>
+          <div className="mt-2 flex w-full flex-col items-center rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] px-3 py-2.5 text-center shadow-xs sm:px-6 sm:py-3.5">
+            <div className="flex w-full flex-wrap items-center justify-between gap-2">
+              {/* Puzzle Switcher Pills */}
+              <div className="flex items-center gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/70 p-0.5">
+                {PUZZLE_LIST.map((p) => {
+                  const active = puzzle === p;
+                  return (
+                    <button
+                      key={p}
+                      type="button"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={() => switchPuzzle(p)}
+                      className={`rounded-lg px-2 py-0.5 font-mono text-[11px] font-bold transition ${
+                        active
+                          ? "bg-[var(--accent-primary)] text-[var(--accent-contrast)] shadow-xs"
+                          : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      {PUZZLE_META[p].shortLabel}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                <span className="hidden sm:inline">WCA {PUZZLE_META[puzzle].label}</span>
+                <button
+                  type="button"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={() => refreshScramble()}
+                  title="Tạo scramble mới"
+                  className="rounded-md px-1.5 py-0.5 text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+                >
+                  <i className="fa-solid fa-rotate-right" />
+                </button>
+                <button
+                  type="button"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={() => {
+                    navigator.clipboard?.writeText(scramble);
+                    setCopiedScramble(true);
+                    setTimeout(() => setCopiedScramble(false), 1200);
+                  }}
+                  title="Chép scramble"
+                  className="rounded-md px-1.5 py-0.5 text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+                >
+                  <i
+                    className={
+                      copiedScramble
+                        ? "fa-solid fa-check text-emerald-500"
+                        : "fa-solid fa-copy"
+                    }
+                  />
+                </button>
+              </div>
             </div>
 
-            <p className="mt-2 font-mono text-base font-bold tracking-wide text-[var(--text-primary)] sm:text-xl">
-              {scramble}
+            <p className={scrambleTextClass}>
+              {scramble || "Đang tạo scramble..."}
             </p>
 
-            {/* Hidden Optimal Solution Hint Button */}
-            <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
-              <button
-                type="button"
-                onClick={toggleHint}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/70 px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
-              >
-                <i className="fa-solid fa-lightbulb text-amber-400" />
-                <span>
-                  {hintOpen ? "Ẩn gợi ý giải" : "Xem cách giải ngắn nhất"}
-                </span>
-              </button>
+            {/* Hidden Optimal Solution Hint Button (3x3 only) & Desktop 15s WCA */}
+            <div className="mt-2 flex flex-wrap items-center justify-center gap-2 sm:mt-3">
+              {puzzle === "3x3" && (
+                <button
+                  type="button"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={toggleHint}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/70 px-3 py-1 text-xs font-medium text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] sm:py-1.5"
+                >
+                  <i className="fa-solid fa-lightbulb text-amber-400" />
+                  <span>
+                    {hintOpen ? "Ẩn gợi ý giải" : "Xem cách giải ngắn nhất"}
+                  </span>
+                </button>
+              )}
 
               <button
                 type="button"
+                onPointerDown={(e) => e.stopPropagation()}
                 onClick={() => setInspectionEnabled((v) => !v)}
                 className={`hidden items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition lg:inline-flex ${
                   inspectionEnabled
@@ -701,7 +781,7 @@ export function TimerWorkspace() {
               </button>
             </div>
 
-            {hintOpen && (
+            {hintOpen && puzzle === "3x3" && (
               <div className="mt-3 w-full rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-left">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] font-bold uppercase tracking-wider text-amber-400">
@@ -740,7 +820,7 @@ export function TimerWorkspace() {
           </div>
         </div>
 
-        {/* Center Timer Touch/Hold Zone */}
+        {/* Full Lower-Screen Touch/Hold Zone */}
         <div
           onPointerDown={(e) => {
             if ((e.target as HTMLElement).closest("button")) return;
@@ -750,80 +830,93 @@ export function TimerWorkspace() {
             if ((e.target as HTMLElement).closest("button")) return;
             endHold();
           }}
-          className="my-6 flex flex-1 cursor-pointer select-none flex-col items-center justify-center rounded-3xl py-8 touch-none"
+          onPointerCancel={cancelHold}
+          className="flex flex-1 w-full cursor-pointer select-none flex-col items-center justify-between touch-none"
         >
-          {pbBadge && (
-            <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-4 py-1 text-xs font-bold tracking-wider text-emerald-500">
-              <i className="fa-solid fa-trophy" />
-              <span>{pbBadge}</span>
-            </div>
-          )}
+          {/* Centered Timer Readout */}
+          <div className="flex flex-1 flex-col items-center justify-center py-2">
+            {pbBadge && (
+              <div className="mb-2 inline-flex items-center gap-2 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-4 py-1 text-xs font-bold tracking-wider text-emerald-500">
+                <i className="fa-solid fa-trophy" />
+                <span>{pbBadge}</span>
+              </div>
+            )}
 
-          <div
-            className={`font-mono text-7xl font-extrabold tracking-tight tabular-nums transition-colors sm:text-8xl md:text-9xl ${timerColorClass}`}
-          >
-            {mainDisplay}
+            <div
+              className={`font-mono text-6xl font-extrabold tracking-tight tabular-nums transition-colors sm:text-8xl md:text-9xl ${timerColorClass}`}
+            >
+              {mainDisplay}
+            </div>
+
+            {/* Live Ao5 & Ao12 below timer */}
+            <div className="mt-3 flex items-center gap-6 font-mono text-sm tabular-nums text-[var(--text-secondary)] sm:mt-4 sm:text-base">
+              <span>
+                ao5:{" "}
+                <strong className="text-[var(--text-primary)]">
+                  {stats.ao5 !== null ? formatTime(stats.ao5) : "-"}
+                </strong>
+              </span>
+              <span>
+                ao12:{" "}
+                <strong className="text-[var(--text-primary)]">
+                  {stats.ao12 !== null ? formatTime(stats.ao12) : "-"}
+                </strong>
+              </span>
+            </div>
+
+            {/* +2 / DNF Penalty Controls for latest solve */}
+            {solves.length > 0 && phase === "idle" && (
+              <div className="mt-3 flex items-center gap-2 sm:mt-5">
+                <button
+                  type="button"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={() => setLatestPenalty("+2")}
+                  className={`rounded-xl border px-3.5 py-1.5 font-mono text-xs font-bold transition ${
+                    solves[0].penalty === "+2"
+                      ? "border-amber-500 bg-amber-500/15 text-amber-500"
+                      : "border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]"
+                  }`}
+                >
+                  +2
+                </button>
+                <button
+                  type="button"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={() => setLatestPenalty("DNF")}
+                  className={`rounded-xl border px-3.5 py-1.5 font-mono text-xs font-bold transition ${
+                    solves[0].penalty === "DNF"
+                      ? "border-red-500 bg-red-500/15 text-red-500"
+                      : "border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]"
+                  }`}
+                >
+                  DNF
+                </button>
+              </div>
+            )}
+
+            <p className="mt-3 text-center text-xs text-[var(--text-muted)] sm:mt-5">
+              Nhấn giữ{" "}
+              <kbd className="rounded border border-[var(--border-subtle)] px-1.5 py-0.5 font-mono text-[11px]">
+                Space
+              </kbd>{" "}
+              hoặc chạm giữ màn hình để sẵn sàng (0.3s)
+            </p>
           </div>
 
-          {/* Live Ao5 & Ao12 below timer */}
-          <div className="mt-4 flex items-center gap-6 font-mono text-sm tabular-nums text-[var(--text-secondary)] sm:text-base">
-            <span>
-              ao5:{" "}
-              <strong className="text-[var(--text-primary)]">
-                {stats.ao5 !== null ? formatTime(stats.ao5) : "-"}
-              </strong>
-            </span>
-            <span>
-              ao12:{" "}
-              <strong className="text-[var(--text-primary)]">
-                {stats.ao12 !== null ? formatTime(stats.ao12) : "-"}
-              </strong>
-            </span>
-          </div>
-
-          {/* +2 / DNF Penalty Controls for latest solve */}
-          {solves.length > 0 && phase === "idle" && (
-            <div className="mt-5 flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setLatestPenalty("+2")}
-                className={`rounded-xl border px-3.5 py-1.5 font-mono text-xs font-bold transition ${
-                  solves[0].penalty === "+2"
-                    ? "border-amber-500 bg-amber-500/15 text-amber-500"
-                    : "border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]"
-                }`}
-              >
-                +2
-              </button>
-              <button
-                type="button"
-                onClick={() => setLatestPenalty("DNF")}
-                className={`rounded-xl border px-3.5 py-1.5 font-mono text-xs font-bold transition ${
-                  solves[0].penalty === "DNF"
-                    ? "border-red-500 bg-red-500/15 text-red-500"
-                    : "border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]"
-                }`}
-              >
-                DNF
-              </button>
+          {/* Mobile 2D Scramble Net at bottom edge (9:16 fit) */}
+          <div className="flex shrink-0 flex-col items-center pb-3 md:hidden">
+            <div className="flex max-h-[110px] items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)]/90 px-2.5 py-2 shadow-xs">
+              <ScrambleNet2D scramble={scramble} size={puzzleSize} compact />
             </div>
-          )}
-
-          <p className="mt-5 text-xs text-[var(--text-muted)]">
-            Nhấn giữ{" "}
-            <kbd className="rounded border border-[var(--border-subtle)] px-1.5 py-0.5 font-mono text-[11px]">
-              Space
-            </kbd>{" "}
-            hoặc chạm giữ màn hình để sẵn sàng (0.3s)
-          </p>
+          </div>
         </div>
 
         {/* Bottom-Right Scramble 2D Net – fixed to viewport on md+ screens */}
         <div className="hidden md:block fixed bottom-5 right-5 z-30 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)]/90 p-3 shadow-lg backdrop-blur-sm">
           <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-widest text-[var(--text-muted)]">
-            Sơ đồ Scramble
+            Sơ đồ Scramble ({PUZZLE_META[puzzle].shortLabel})
           </p>
-          <ScrambleNet2D scramble={scramble} />
+          <ScrambleNet2D scramble={scramble} size={puzzleSize} />
         </div>
       </div>
 
@@ -912,11 +1005,12 @@ export function TimerWorkspace() {
               </div>
 
               <div className="flex shrink-0 flex-col items-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/40 p-2.5">
-                <ScrambleNet2D scramble={selectedSolveDetail.record.scramble} />
+                <ScrambleNet2D scramble={selectedSolveDetail.record.scramble} size={puzzleSize} />
               </div>
             </div>
 
-            {/* Lời giải Kociemba tối ưu */}
+            {/* Lời giải Kociemba tối ưu (chỉ 3x3) */}
+            {selectedSolveDetail.optimalSol && (
             <div className="mt-4 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3.5">
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-bold uppercase tracking-wider text-amber-400">
@@ -951,6 +1045,7 @@ export function TimerWorkspace() {
 
               <OrientationGuide mode="wca" compact />
             </div>
+            )}
 
             {/* Footer Actions */}
             <div className="mt-4 flex items-center justify-between border-t border-[var(--border-subtle)] pt-3">

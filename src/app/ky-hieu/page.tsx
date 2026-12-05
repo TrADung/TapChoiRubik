@@ -1,13 +1,46 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { NOTATION_CATEGORIES, NOTATION_ITEMS, NotationItem } from "@/data/notation";
 import { TwistyCube } from "@/components/cfop/TwistyCube";
 import { invertAlg } from "@/lib/solvers/cubeState";
+import { PUZZLE_LIST, PUZZLE_META, PuzzleType } from "@/lib/puzzles/nxnCube";
 
 export default function NotationPage() {
+  const [puzzle, setPuzzle] = useState<PuzzleType>("3x3");
   const [selected, setSelected] = useState<NotationItem>(NOTATION_ITEMS[0]);
   const [replayKey, setReplayKey] = useState(0);
+
+  const visibleCategories = useMemo(
+    () => NOTATION_CATEGORIES.filter((c) => c.puzzles.includes(puzzle)),
+    [puzzle]
+  );
+
+  const visibleItems = useMemo(
+    () =>
+      NOTATION_ITEMS.filter(
+        (i) =>
+          visibleCategories.some((c) => c.id === i.category) &&
+          (!i.puzzles || i.puzzles.includes(puzzle))
+      ),
+    [puzzle, visibleCategories]
+  );
+
+  const handlePuzzleChange = (nextPuzzle: PuzzleType) => {
+    setPuzzle(nextPuzzle);
+    const nextCats = NOTATION_CATEGORIES.filter((c) =>
+      c.puzzles.includes(nextPuzzle)
+    );
+    const nextItems = NOTATION_ITEMS.filter(
+      (i) =>
+        nextCats.some((c) => c.id === i.category) &&
+        (!i.puzzles || i.puzzles.includes(nextPuzzle))
+    );
+    if (!nextItems.some((i) => i.symbol === selected.symbol) && nextItems[0]) {
+      setSelected(nextItems[0]);
+    }
+    setReplayKey((k) => k + 1);
+  };
 
   const handleSelect = (item: NotationItem) => {
     setSelected(item);
@@ -17,20 +50,44 @@ export default function NotationPage() {
   return (
     <div className="swiss-grid-bg min-h-[calc(100vh-3.5rem)] pb-16">
       <div className="mx-auto max-w-7xl px-4 pt-6 sm:px-6 sm:pt-8">
-        <div className="mb-6">
-          <h1 className="text-2xl font-bold tracking-tight text-[var(--text-primary)]">
-            Ký hiệu Rubik 3D chuẩn WCA
-          </h1>
-          <p className="mt-1 text-sm text-[var(--text-secondary)]">
-            Bấm vào bất kỳ ký hiệu nào để xem mô hình 3D tự động thực hiện động tác đó.
-          </p>
+        <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h1 className="text-2xl font-bold tracking-tight text-[var(--text-primary)]">
+              Ký hiệu Rubik 3D chuẩn WCA
+            </h1>
+            <p className="mt-1 text-sm text-[var(--text-secondary)]">
+              Chọn kích thước khối ({PUZZLE_META[puzzle].label}) và bấm vào ký hiệu để xem mô phỏng đúng số tầng trên 3D.
+            </p>
+          </div>
+
+          {/* Puzzle Switcher (2x2 -> 6x6) */}
+          <div className="inline-flex flex-wrap items-center gap-1 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-1 shadow-xs">
+            {PUZZLE_LIST.map((p) => {
+              const active = puzzle === p;
+              return (
+                <button
+                  key={p}
+                  type="button"
+                  onClick={() => handlePuzzleChange(p)}
+                  className={`rounded-xl px-3 py-1.5 font-mono text-xs font-bold transition-all ${
+                    active
+                      ? "bg-[var(--accent-primary)] text-[var(--accent-contrast)] shadow-xs"
+                      : "text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  {PUZZLE_META[p].label}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         <div className="grid gap-6 lg:grid-cols-12">
           {/* Left: Notation Buttons */}
           <div className="space-y-6 lg:col-span-7">
-            {NOTATION_CATEGORIES.map((cat) => {
-              const items = NOTATION_ITEMS.filter((i) => i.category === cat.id);
+            {visibleCategories.map((cat) => {
+              const items = visibleItems.filter((i) => i.category === cat.id);
+              if (items.length === 0) return null;
               return (
                 <section
                   key={cat.id}
@@ -72,7 +129,7 @@ export default function NotationPage() {
             <div className="sticky top-20 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5">
               <div className="mb-3 flex items-center justify-between">
                 <div className="flex items-center gap-2.5">
-                  <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--accent-primary)] font-mono text-lg font-bold text-[var(--accent-contrast)]">
+                  <span className="flex h-10 min-w-10 items-center justify-center rounded-xl bg-[var(--accent-primary)] px-2 font-mono text-base font-bold text-[var(--accent-contrast)]">
                     {selected.symbol}
                   </span>
                   <div>
@@ -80,7 +137,7 @@ export default function NotationPage() {
                       {selected.title}
                     </h3>
                     <p className="text-xs text-[var(--text-muted)]">
-                      Tự động lặp lại động tác
+                      Khối {PUZZLE_META[puzzle].label} · Tự động lặp lại
                     </p>
                   </div>
                 </div>
@@ -95,7 +152,8 @@ export default function NotationPage() {
               </div>
 
               <TwistyCube
-                key={`${selected.symbol}-${replayKey}`}
+                key={`${puzzle}-${selected.symbol}-${replayKey}`}
+                size={PUZZLE_META[puzzle].size}
                 alg={selected.symbol}
                 setupAlg={invertAlg(selected.symbol)}
                 autoPlay
