@@ -18,24 +18,24 @@ function OrtegaSvg2D({ item }: { item: OrtegaCase }) {
     const [tl, tr, bl, br] = item.topMask;
     const [bL, bR, rT, rB, fR, fL, lB, lT] = item.sideMask;
     const yellow = "#FFD500";
-    const dark = "#27272A";
+    const dark = "#33363F";
     const stroke = "#09090B";
     return (
       <svg viewBox="0 0 100 100" className="h-24 w-24 shrink-0" aria-label={item.code}>
         {/* Top 2x2 */}
-        <rect x="20" y="20" width="28" height="28" rx="4" fill={tl ? yellow : dark} stroke={stroke} strokeWidth="2" />
-        <rect x="52" y="20" width="28" height="28" rx="4" fill={tr ? yellow : dark} stroke={stroke} strokeWidth="2" />
-        <rect x="20" y="52" width="28" height="28" rx="4" fill={bl ? yellow : dark} stroke={stroke} strokeWidth="2" />
-        <rect x="52" y="52" width="28" height="28" rx="4" fill={br ? yellow : dark} stroke={stroke} strokeWidth="2" />
+        <rect x="20" y="20" width="28" height="28" rx="2.5" fill={tl ? yellow : dark} stroke={stroke} strokeWidth="1.8" />
+        <rect x="52" y="20" width="28" height="28" rx="2.5" fill={tr ? yellow : dark} stroke={stroke} strokeWidth="1.8" />
+        <rect x="20" y="52" width="28" height="28" rx="2.5" fill={bl ? yellow : dark} stroke={stroke} strokeWidth="1.8" />
+        <rect x="52" y="52" width="28" height="28" rx="2.5" fill={br ? yellow : dark} stroke={stroke} strokeWidth="1.8" />
         {/* Side bars */}
-        <rect x="22" y="8" width="24" height="7" rx="2" fill={bL ? yellow : dark} />
-        <rect x="54" y="8" width="24" height="7" rx="2" fill={bR ? yellow : dark} />
-        <rect x="85" y="22" width="7" height="24" rx="2" fill={rT ? yellow : dark} />
-        <rect x="85" y="54" width="7" height="24" rx="2" fill={rB ? yellow : dark} />
-        <rect x="54" y="85" width="24" height="7" rx="2" fill={fR ? yellow : dark} />
-        <rect x="22" y="85" width="24" height="7" rx="2" fill={fL ? yellow : dark} />
-        <rect x="8" y="54" width="7" height="24" rx="2" fill={lB ? yellow : dark} />
-        <rect x="8" y="22" width="7" height="24" rx="2" fill={lT ? yellow : dark} />
+        <rect x="22" y="8" width="24" height="7" rx="2.5" fill={bL ? yellow : dark} stroke={stroke} strokeWidth="1.8" />
+        <rect x="54" y="8" width="24" height="7" rx="2.5" fill={bR ? yellow : dark} stroke={stroke} strokeWidth="1.8" />
+        <rect x="85" y="22" width="7" height="24" rx="2.5" fill={rT ? yellow : dark} stroke={stroke} strokeWidth="1.8" />
+        <rect x="85" y="54" width="7" height="24" rx="2.5" fill={rB ? yellow : dark} stroke={stroke} strokeWidth="1.8" />
+        <rect x="54" y="85" width="24" height="7" rx="2.5" fill={fR ? yellow : dark} stroke={stroke} strokeWidth="1.8" />
+        <rect x="22" y="85" width="24" height="7" rx="2.5" fill={fL ? yellow : dark} stroke={stroke} strokeWidth="1.8" />
+        <rect x="8" y="54" width="7" height="24" rx="2.5" fill={lB ? yellow : dark} stroke={stroke} strokeWidth="1.8" />
+        <rect x="8" y="22" width="7" height="24" rx="2.5" fill={lT ? yellow : dark} stroke={stroke} strokeWidth="1.8" />
       </svg>
     );
   }
@@ -55,12 +55,12 @@ function OrtegaSvg2D({ item }: { item: OrtegaCase }) {
           <text x="8" y={y + 11} fontSize="8" fill="#A1A1AA" fontWeight="600">
             {label}
           </text>
-          <rect x="40" y={y} width="24" height="16" rx="3" fill={mode === "adj" ? color : "#27272A"} stroke={color} strokeWidth="1.5" />
-          <rect x="68" y={y} width="24" height="16" rx="3" fill={mode === "adj" ? color : "#27272A"} stroke={color} strokeWidth="1.5" />
+          <rect x="40" y={y} width="24" height="16" rx="2.5" fill={mode === "adj" ? color : "#33363F"} stroke={color} strokeWidth="1.8" />
+          <rect x="68" y={y} width="24" height="16" rx="2.5" fill={mode === "adj" ? color : "#33363F"} stroke={color} strokeWidth="1.8" />
           {mode === "solved" && (
             <>
-              <rect x="40" y={y} width="24" height="16" rx="3" fill="#10B981" />
-              <rect x="68" y={y} width="24" height="16" rx="3" fill="#10B981" />
+              <rect x="40" y={y} width="24" height="16" rx="2.5" fill="#10B981" stroke="#09090B" strokeWidth="1.8" />
+              <rect x="68" y={y} width="24" height="16" rx="2.5" fill="#10B981" stroke="#09090B" strokeWidth="1.8" />
             </>
           )}
           <text x="66" y={y + 27} textAnchor="middle" fontSize="8" fill={color} fontWeight="700">

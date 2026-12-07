@@ -31,9 +31,9 @@ export const ORTEGA_OLL_CASES: OrtegaCase[] = [
     stage: "oll",
     alg: "R U R' U R U2 R'",
     altAlgs: ["L' U2 L U L' U L"],
-    description: "1 ô Vàng ở góc trước-trái (UFL), 3 ô còn lại hướng theo chiều kim đồng hồ.",
+    description: "1 ô Vàng ở góc trước-trái (UFL), 3 thanh Vàng ở cạnh trước-phải (F), sau-phải (R), sau-trái (B).",
     topMask: [0, 0, 1, 0],
-    sideMask: [0, 1, 0, 1, 0, 1, 0, 0],
+    sideMask: [1, 0, 1, 0, 1, 0, 0, 0],
   },
   {
     id: "ortega-oll-antisune",
@@ -64,9 +64,9 @@ export const ORTEGA_OLL_CASES: OrtegaCase[] = [
     stage: "oll",
     alg: "F R U R' U' R U R' U' F'",
     altAlgs: ["R U2 R2 U' R2 U' R2 U2 R"],
-    description: "Không có ô Vàng trên mặt U; 2 ô hướng sang trái, 1 ra trước và 1 ra sau.",
+    description: "Không có ô Vàng trên mặt U; 2 thanh Vàng ở cạnh trái (L), 1 thanh ở góc trước-phải (F) và 1 thanh ở góc sau-phải (B).",
     topMask: [0, 0, 0, 0],
-    sideMask: [0, 1, 0, 0, 0, 1, 1, 1],
+    sideMask: [0, 1, 0, 0, 1, 0, 1, 1],
   },
   {
     id: "ortega-oll-t",
@@ -97,9 +97,9 @@ export const ORTEGA_OLL_CASES: OrtegaCase[] = [
     stage: "oll",
     alg: "F R' F' R U R U' R'",
     altAlgs: ["F' R U R' U' R' F R"],
-    description: "2 ô Vàng nằm chéo nhau (UFL & UBR), 1 ô hướng ra trước và 1 ô hướng sang phải.",
+    description: "2 ô Vàng nằm chéo nhau (UFL & UBR), 1 thanh hướng ra trước (UFR-F) và 1 thanh hướng sang trái (UBL-L).",
     topMask: [0, 1, 1, 0],
-    sideMask: [0, 0, 0, 1, 1, 0, 0, 0],
+    sideMask: [0, 0, 0, 0, 1, 0, 0, 1],
   },
 ];
 

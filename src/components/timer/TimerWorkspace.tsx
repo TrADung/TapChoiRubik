@@ -17,8 +17,15 @@ import {
   formatTime,
 } from "@/lib/timer/stats";
 import { solveFromScramble } from "@/lib/solvers/kociemba";
+import {
+  BigCubeHintResult,
+  TwoByTwoHintResult,
+  analyzeBigCubeScramble,
+  solve2x2Hint,
+} from "@/lib/solvers/puzzleHintSolver";
 import { ScrambleNet2D } from "./ScrambleNet2D";
 import { OrientationGuide } from "@/components/common/OrientationGuide";
+import { TwistyCube } from "@/components/cfop/TwistyCube";
 import {
   PUZZLE_LIST,
   PUZZLE_META,
@@ -55,6 +62,9 @@ export function TimerWorkspace() {
   const [scramble, setScramble] = useState<string>("");
   const [hintOpen, setHintOpen] = useState(false);
   const [hintSolution, setHintSolution] = useState<string>("");
+  const [hint2x2, setHint2x2] = useState<TwoByTwoHintResult | null>(null);
+  const [hintBigCube, setHintBigCube] = useState<BigCubeHintResult | null>(null);
+  const [show2x2_3D, setShow2x2_3D] = useState(false);
   const [copiedScramble, setCopiedScramble] = useState(false);
   const [copiedHint, setCopiedHint] = useState(false);
 
@@ -133,6 +143,9 @@ export function TimerWorkspace() {
       const activePuzzle = targetPuzzle ?? puzzle;
       setHintOpen(false);
       setHintSolution("");
+      setHint2x2(null);
+      setHintBigCube(null);
+      setShow2x2_3D(false);
       const next = await generateWcaPuzzleScramble(activePuzzle);
       setScramble(next);
     },
@@ -148,6 +161,9 @@ export function TimerWorkspace() {
       setSelectedSolveId(null);
       setHintOpen(false);
       setHintSolution("");
+      setHint2x2(null);
+      setHintBigCube(null);
+      setShow2x2_3D(false);
       try {
         localStorage.setItem(PUZZLE_STORAGE_KEY, nextPuzzle);
         const raw = localStorage.getItem(getStorageKey(nextPuzzle));
@@ -170,11 +186,27 @@ export function TimerWorkspace() {
       setHintOpen(false);
       return;
     }
+    if (!scramble.trim()) return;
     try {
-      const sol = solveFromScramble(scramble);
-      setHintSolution(sol || "(Đã giải sẵn)");
+      if (puzzle === "2x2") {
+        setHint2x2(solve2x2Hint(scramble));
+        setHintSolution("");
+        setHintBigCube(null);
+      } else if (puzzle === "3x3") {
+        const sol = solveFromScramble(scramble);
+        setHintSolution(sol || "(Đã giải sẵn)");
+        setHint2x2(null);
+        setHintBigCube(null);
+      } else {
+        const sz = PUZZLE_META[puzzle].size as 4 | 5 | 6;
+        setHintBigCube(analyzeBigCubeScramble(scramble, sz));
+        setHintSolution("");
+        setHint2x2(null);
+      }
     } catch {
       setHintSolution("Không thể tính lời giải cho scramble này.");
+      setHint2x2(null);
+      setHintBigCube(null);
     }
     setHintOpen(true);
   };
@@ -748,21 +780,19 @@ export function TimerWorkspace() {
               {scramble || "Đang tạo scramble..."}
             </p>
 
-            {/* Hidden Optimal Solution Hint Button (3x3 only) & Desktop 15s WCA */}
+            {/* Solution Hint Button (2x2 -> 6x6) & Desktop 15s WCA */}
             <div className="mt-2 flex flex-wrap items-center justify-center gap-2 sm:mt-3">
-              {puzzle === "3x3" && (
-                <button
-                  type="button"
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onClick={toggleHint}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/70 px-3 py-1 text-xs font-medium text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] sm:py-1.5"
-                >
-                  <i className="fa-solid fa-lightbulb text-amber-400" />
-                  <span>
-                    {hintOpen ? "Ẩn gợi ý giải" : "Xem cách giải ngắn nhất"}
-                  </span>
-                </button>
-              )}
+              <button
+                type="button"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={toggleHint}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/70 px-3 py-1 text-xs font-medium text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] sm:py-1.5"
+              >
+                <i className="fa-solid fa-lightbulb text-amber-400" />
+                <span>
+                  {hintOpen ? "Ẩn gợi ý giải" : "Xem cách giải ngắn nhất"}
+                </span>
+              </button>
 
               <button
                 type="button"
@@ -815,6 +845,242 @@ export function TimerWorkspace() {
 
                 {/* Thanh chỉ dẫn tâm màu kèm khối 3 mặt thu nhỏ */}
                 <OrientationGuide mode="wca" />
+              </div>
+            )}
+
+            {hintOpen && puzzle === "2x2" && hint2x2 && (
+              <div
+                onPointerDown={(e) => e.stopPropagation()}
+                className="mt-3 w-full space-y-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-left"
+              >
+                {/* Optimal 2x2 */}
+                <div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-amber-400">
+                      <i className="fa-solid fa-wand-magic-sparkles mr-1.5" />
+                      Lời giải tối ưu 2×2 ({hint2x2.optimalMoves} bước HTM):
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setShow2x2_3D((v) => !v)}
+                        className="rounded-md border border-amber-400/30 bg-amber-500/20 px-2 py-0.5 text-[11px] font-semibold text-amber-300 transition hover:bg-amber-500/30"
+                      >
+                        <i className="fa-solid fa-cube mr-1" />
+                        {show2x2_3D ? "Ẩn 3D" : "Xem 3D"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(hint2x2.optimalAlg);
+                          setCopiedHint(true);
+                          setTimeout(() => setCopiedHint(false), 1200);
+                        }}
+                        className="rounded-md border border-amber-400/20 bg-amber-500/10 px-2 py-0.5 text-[11px] text-amber-300 transition hover:bg-amber-500/20"
+                      >
+                        <i
+                          className={
+                            copiedHint
+                              ? "fa-solid fa-check mr-1 text-emerald-400"
+                              : "fa-solid fa-copy mr-1"
+                          }
+                        />
+                        {copiedHint ? "Đã chép" : "Chép"}
+                      </button>
+                    </div>
+                  </div>
+                  <p className="mt-1 font-mono text-sm font-semibold tracking-wide text-[var(--text-primary)]">
+                    {hint2x2.optimalAlg}
+                  </p>
+                </div>
+
+                {show2x2_3D && (
+                  <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-2">
+                    <TwistyCube
+                      key={`timer-2x2-${scramble}`}
+                      size={2}
+                      alg={hint2x2.optimalAlg === "(Đã giải sẵn)" ? "" : hint2x2.optimalAlg}
+                      setupAlg={scramble}
+                      orientation="wca"
+                      height={190}
+                    />
+                  </div>
+                )}
+
+                {/* Ortega 3-step guide */}
+                <div className="space-y-1.5 border-t border-amber-500/20 pt-2.5 text-xs">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                    Gợi ý giải theo phương pháp Ortega (3 bước):
+                  </p>
+                  <div className="grid gap-1.5 sm:grid-cols-3">
+                    <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)]/70 p-2">
+                      <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--text-secondary)]">
+                        <span
+                          className="h-2.5 w-2.5 rounded-xs border border-black/30"
+                          style={{ backgroundColor: hint2x2.ortega.faceColorHex }}
+                        />
+                        <span>1. Tạo mặt đáy ({hint2x2.ortega.faceColorName})</span>
+                      </div>
+                      <p className="mt-1 font-mono text-xs font-bold text-[var(--text-primary)]">
+                        {hint2x2.ortega.faceAlg}
+                      </p>
+                    </div>
+                    <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)]/70 p-2">
+                      <div className="text-[11px] font-semibold text-[var(--text-secondary)]">
+                        2. OLL · {hint2x2.ortega.ollName}
+                      </div>
+                      <p className="mt-1 font-mono text-xs font-bold text-[var(--text-primary)]">
+                        {hint2x2.ortega.ollAlg}
+                      </p>
+                    </div>
+                    <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)]/70 p-2">
+                      <div className="text-[11px] font-semibold text-[var(--text-secondary)]">
+                        3. PBL · {hint2x2.ortega.pblName}
+                      </div>
+                      <p className="mt-1 font-mono text-xs font-bold text-[var(--text-primary)]">
+                        {hint2x2.ortega.pblAlg}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {hintOpen && (puzzle === "4x4" || puzzle === "5x5" || puzzle === "6x6") && hintBigCube && (
+              <div
+                onPointerDown={(e) => e.stopPropagation()}
+                className="mt-3 w-full space-y-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-left text-xs"
+              >
+                {/* Direct Optimal / Inverse Solution + 3D */}
+                <div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-amber-400">
+                      <i className="fa-solid fa-wand-magic-sparkles mr-1.5" />
+                      Lời giải trực tiếp {hintBigCube.size}×{hintBigCube.size}×{hintBigCube.size} ({hintBigCube.directSolveMoves} bước):
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setShow2x2_3D((v) => !v)}
+                        className="rounded-md border border-amber-400/30 bg-amber-500/20 px-2 py-0.5 text-[11px] font-semibold text-amber-300 transition hover:bg-amber-500/30"
+                      >
+                        <i className="fa-solid fa-cube mr-1" />
+                        {show2x2_3D ? "Ẩn 3D" : "Xem 3D"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(hintBigCube.directSolveAlg);
+                          setCopiedHint(true);
+                          setTimeout(() => setCopiedHint(false), 1200);
+                        }}
+                        className="rounded-md border border-amber-400/20 bg-amber-500/10 px-2 py-0.5 text-[11px] text-amber-300 transition hover:bg-amber-500/20"
+                      >
+                        <i
+                          className={
+                            copiedHint
+                              ? "fa-solid fa-check mr-1 text-emerald-400"
+                              : "fa-solid fa-copy mr-1"
+                          }
+                        />
+                        {copiedHint ? "Đã chép" : "Chép"}
+                      </button>
+                    </div>
+                  </div>
+                  <p className="mt-1.5 font-mono text-xs font-semibold leading-relaxed tracking-wide text-[var(--text-primary)]">
+                    {hintBigCube.directSolveAlg}
+                  </p>
+                </div>
+
+                {show2x2_3D && (
+                  <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-2">
+                    <TwistyCube
+                      key={`timer-big-${hintBigCube.size}-${scramble}`}
+                      size={hintBigCube.size}
+                      alg={hintBigCube.directSolveAlg === "(Đã giải sẵn)" ? "" : hintBigCube.directSolveAlg}
+                      setupAlg={scramble}
+                      orientation="wca"
+                      height={210}
+                    />
+                  </div>
+                )}
+
+                <div className="flex items-center justify-between gap-2 border-t border-amber-500/20 pt-2">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-amber-400">
+                    <i className="fa-solid fa-layer-group mr-1.5" />
+                    Lộ trình giải {hintBigCube.size}×{hintBigCube.size}×{hintBigCube.size} (Reduction / Yau)
+                  </span>
+                </div>
+
+                <div className="grid gap-2 sm:grid-cols-3">
+                  {/* Stage 1: Centers */}
+                  <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)]/75 p-2.5">
+                    <p className="text-[11px] font-bold text-emerald-500">
+                      Giai đoạn 1 · Giải 6 mặt tâm
+                    </p>
+                    <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                      <span
+                        className="mr-1 inline-block h-2.5 w-2.5 rounded-xs border border-black/30 align-middle"
+                        style={{ backgroundColor: hintBigCube.bestCenter.colorHex }}
+                      />
+                      Tâm <strong className="text-[var(--text-primary)]">{hintBigCube.bestCenter.colorName}</strong> trên mặt{" "}
+                      <strong className="text-[var(--text-primary)]">{hintBigCube.bestCenter.faceName}</strong> đã có sẵn{" "}
+                      <strong className="text-emerald-500">
+                        {hintBigCube.bestCenter.count}/{hintBigCube.bestCenter.total}
+                      </strong>{" "}
+                      viên — nên bắt đầu từ tâm này trước rồi làm tâm đối diện.
+                    </p>
+                  </div>
+
+                  {/* Stage 2: Edge Pairing */}
+                  <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)]/75 p-2.5">
+                    <p className="text-[11px] font-bold text-sky-400">
+                      Giai đoạn 2 · Ghép 12 cạnh
+                    </p>
+                    <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                      Đã có sẵn{" "}
+                      <strong className="text-sky-400">
+                        {hintBigCube.pairedEdgesCount}/12
+                      </strong>{" "}
+                      cặp cạnh tự khớp hoàn chỉnh. Gợi ý ghép:{" "}
+                      <strong className="text-[var(--text-primary)]">{hintBigCube.edgeMethod}</strong>.
+                    </p>
+                  </div>
+
+                  {/* Stage 3: 3x3 & Parity */}
+                  <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)]/75 p-2.5">
+                    <p className="text-[11px] font-bold text-amber-400">
+                      Giai đoạn 3 · 3×3 &amp; Parity
+                    </p>
+                    <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                      {hintBigCube.ollParityNote}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Parity Formulas Reference */}
+                <div className="grid gap-2 border-t border-amber-500/20 pt-2 sm:grid-cols-2">
+                  <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)]/70 p-2">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-amber-400">
+                      {hintBigCube.size === 5 ? "L2E Parity (5×5)" : "OLL Parity (Lật 1 cạnh)"}
+                      {hintBigCube.ollParityLikely ? " · Khả năng cao" : " · Dự phòng"}
+                    </span>
+                    <p className="mt-0.5 font-mono text-[11px] font-semibold text-[var(--text-primary)]">
+                      {hintBigCube.ollParityAlg}
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)]/70 p-2">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-sky-400">
+                      PLL Parity ({hintBigCube.size}×{hintBigCube.size})
+                    </span>
+                    <p className="mt-0.5 font-mono text-[11px] font-semibold text-[var(--text-primary)]">
+                      {hintBigCube.pllParityAlg}
+                    </p>
+                    <p className="mt-0.5 text-[10px] text-[var(--text-muted)]">
+                      {hintBigCube.pllParityNote}
+                    </p>
+                  </div>
+                </div>
               </div>
             )}
           </div>

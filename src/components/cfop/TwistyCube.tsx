@@ -18,6 +18,7 @@ interface TwistyCubeProps {
   height?: number;
   showControls?: boolean;
   orientation?: "cfop" | "wca";
+  viewAngle?: "FR" | "FL" | "BR" | "BL";
   onTempoChange?: (tempo: number) => void;
 }
 
@@ -171,6 +172,7 @@ export function TwistyCube({
   height = 280,
   showControls = true,
   orientation = "cfop",
+  viewAngle = "FR",
   onTempoChange,
 }: TwistyCubeProps) {
   const mountRef = useRef<HTMLDivElement>(null);
@@ -221,7 +223,13 @@ export function TwistyCube({
     const scene = new THREE.Scene();
 
     const camera = new THREE.PerspectiveCamera(36, width / height, 0.1, 100);
-    camera.position.set(4.6, 3.8, 5.2);
+    const camPositions: Record<"FR" | "FL" | "BR" | "BL", [number, number, number]> = {
+      FR: [4.6, 3.8, 5.2],
+      FL: [-5.2, 3.8, 4.6],
+      BR: [5.2, 3.8, -4.6],
+      BL: [-4.6, 3.8, -5.2],
+    };
+    camera.position.set(...camPositions[viewAngle]);
     camera.lookAt(0, 0, 0);
 
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
@@ -605,7 +613,7 @@ export function TwistyCube({
       engineRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [parsedAlg, parsedSetup, facelets, stickering, size, height, autoPlay, loop, orientation]);
+  }, [parsedAlg, parsedSetup, facelets, stickering, size, height, autoPlay, loop, orientation, viewAngle]);
 
   const finishCurrentAnimImmediately = useCallback(() => {
     const eng = engineRef.current;

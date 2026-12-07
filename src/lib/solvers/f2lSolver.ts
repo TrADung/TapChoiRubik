@@ -10,6 +10,7 @@ import {
 export type SlotView = "FR" | "FL" | "BR" | "BL";
 
 export interface EmptySlotsConfig {
+  FR?: boolean;
   FL: boolean;
   BR: boolean;
   BL: boolean;
@@ -22,6 +23,8 @@ export interface MoveMetrics {
 
 export interface F2LSolveOutput {
   mode: "full" | "corner-only" | "edge-only";
+  resolvedSlot: SlotView;
+  autoDetectedSlot: boolean;
   optimalAlg: string;
   optimalMetrics: MoveMetrics;
   sourceLabel: string;
@@ -64,6 +67,106 @@ const FACE_REMAP_FROM_FR: Record<SlotView, Record<string, string>> = {
   BL: { U: "U", D: "D", F: "B", R: "L", B: "F", L: "R" },
 };
 
+const FACE_REMAP_TO_FR: Record<SlotView, Record<string, FaceKey>> = {
+  FR: { U: "U", D: "D", F: "F", R: "R", B: "B", L: "L", X: "X" },
+  FL: { U: "U", D: "D", L: "F", F: "R", R: "B", B: "L", X: "X" },
+  BR: { U: "U", D: "D", R: "F", B: "R", L: "B", F: "L", X: "X" },
+  BL: { U: "U", D: "D", B: "F", L: "R", F: "B", R: "L", X: "X" },
+};
+
+function toCanonicalFR(state: CubeState, slot: SlotView): CubeState {
+  const rot = SLOT_TO_CANONICAL_ROT[slot];
+  const rotated = rot ? applyAlg(state, rot) : state;
+  if (slot === "FR") return rotated;
+  const cmap = FACE_REMAP_TO_FR[slot];
+  const remapArr = (arr: FaceKey[]) => arr.map((c) => cmap[c] ?? c);
+  return {
+    U: remapArr(rotated.U),
+    D: remapArr(rotated.D),
+    F: remapArr(rotated.F),
+    R: remapArr(rotated.R),
+    B: remapArr(rotated.B),
+    L: remapArr(rotated.L),
+  };
+}
+
+function mapEmptySlotsToCanonicalFR(
+  emptySlots: EmptySlotsConfig,
+  slot: SlotView
+): { FL: boolean; BR: boolean; BL: boolean } {
+  switch (slot) {
+    case "FR":
+      return { FL: Boolean(emptySlots.FL), BR: Boolean(emptySlots.BR), BL: Boolean(emptySlots.BL) };
+    case "FL":
+      return { FL: Boolean(emptySlots.BL), BR: Boolean(emptySlots.FR), BL: Boolean(emptySlots.BR) };
+    case "BR":
+      return { FL: Boolean(emptySlots.FR), BR: Boolean(emptySlots.BL), BL: Boolean(emptySlots.FL) };
+    case "BL":
+      return { FL: Boolean(emptySlots.BR), BR: Boolean(emptySlots.FL), BL: Boolean(emptySlots.FR) };
+  }
+}
+
+const SLOT_COLORS: Record<SlotView, { f: FaceKey; r: FaceKey }> = {
+  FR: { f: "F", r: "R" },
+  FL: { f: "L", r: "F" },
+  BR: { f: "R", r: "B" },
+  BL: { f: "B", r: "L" },
+};
+
+/**
+ * Tự động nhận diện khe F2L phù hợp nhất dựa trên các ô màu người dùng đã tô.
+ */
+export function detectF2LSlot(state: CubeState, preferredSlot: SlotView): SlotView {
+  const scoreSlot = (s: SlotView): number => {
+    const { f, r } = SLOT_COLORS[s];
+    const cornerSet = new Set<FaceKey>(["D", f, r]);
+    const edgeSet = new Set<FaceKey>([f, r]);
+    let bestCorner = 0;
+    for (let c = 0; c < CORNER_STICKERS.length; c++) {
+      const cols = CORNER_STICKERS[c].map(([face, idx]) => state[face][idx]);
+      const painted = cols.filter((col) => col !== "X");
+      if (
+        painted.length > 0 &&
+        new Set(painted).size === painted.length &&
+        painted.every((col) => cornerSet.has(col))
+      ) {
+        bestCorner = Math.max(bestCorner, painted.length);
+      }
+    }
+    let bestEdge = 0;
+    for (let e = 0; e < EDGE_STICKERS_F2L.length; e++) {
+      const cols = EDGE_STICKERS_F2L[e].map(([face, idx]) => state[face][idx]);
+      const painted = cols.filter((col) => col !== "X");
+      if (
+        painted.length > 0 &&
+        new Set(painted).size === painted.length &&
+        painted.every((col) => edgeSet.has(col))
+      ) {
+        bestEdge = Math.max(bestEdge, painted.length);
+      }
+    }
+    // Chỉ tính điểm mạnh khi có D+F+R (3 ô góc) hoặc F+R (2 ô cạnh) hoặc ít nhất 2 ô
+    let score = bestCorner * 10 + bestEdge * 8;
+    if (bestCorner === 3) score += 20;
+    if (bestEdge === 2) score += 15;
+    if (s === preferredSlot) score += 1; // ưu tiên nhẹ tab đang chọn nếu hòa
+    return score;
+  };
+
+  const slots: SlotView[] = ["FR", "FL", "BR", "BL"];
+  let best = preferredSlot;
+  let bestScore = scoreSlot(preferredSlot);
+  for (const s of slots) {
+    if (s === preferredSlot) continue;
+    const sc = scoreSlot(s);
+    if (sc > bestScore) {
+      bestScore = sc;
+      best = s;
+    }
+  }
+  return best;
+}
+
 export function remapAlgFromFR(alg: string, slot: SlotView): string {
   if (!alg || slot === "FR" || alg.startsWith("(")) return alg;
   const map = FACE_REMAP_FROM_FR[slot];
@@ -85,8 +188,7 @@ export function validateF2LPaint(
   state: CubeState,
   slot: SlotView = "FR"
 ): string | null {
-  const rot = SLOT_TO_CANONICAL_ROT[slot];
-  const canonical = rot ? applyAlg(state, rot) : state;
+  const canonical = toCanonicalFR(state, slot);
 
   const targetCornerSet = new Set<FaceKey>(["D", "F", "R"]);
   const targetEdgeSet = new Set<FaceKey>(["F", "R"]);
@@ -377,8 +479,9 @@ export function solveF2LOptimal(
   emptySlots: EmptySlotsConfig,
   slot: SlotView = "FR"
 ): F2LSolveOutput | null {
-  const rot = SLOT_TO_CANONICAL_ROT[slot];
-  const canonical = rot ? applyAlg(state, rot) : state;
+  const resolvedSlot = detectF2LSlot(state, slot);
+  const autoDetectedSlot = resolvedSlot !== slot;
+  const canonical = toCanonicalFR(state, resolvedSlot);
 
   const { hasCorner, hasEdge, searchState } = extractCanonicalTarget(canonical);
   if (!hasCorner && !hasEdge) return null;
@@ -386,29 +489,36 @@ export function solveF2LOptimal(
   const mode: F2LSolveOutput["mode"] =
     hasCorner && hasEdge ? "full" : hasCorner ? "corner-only" : "edge-only";
 
-  // Map emptySlots sang canonical FR
-  const canonicalEmpty: EmptySlotsConfig =
-    slot === "FR"
-      ? emptySlots
-      : { FL: true, BR: true, BL: true }; // Khi giải slot khác FR, cho phép bảo toàn Cross + slot đích
-
-  const hasEmptySlot = emptySlots.FL || emptySlots.BR || emptySlots.BL;
+  const canonicalEmpty = mapEmptySlotsToCanonicalFR(emptySlots, resolvedSlot);
+  const hasEmptySlot = canonicalEmpty.FL || canonicalEmpty.BR || canonicalEmpty.BL;
   const matched =
     mode === "full" ? matchF2LFromState(canonical, "D", hasEmptySlot) : null;
 
-  const idaSol = idaStarF2L(
+  let idaSol = idaStarF2L(
     searchState,
-    slot === "FR" ? canonicalEmpty : { FL: false, BR: false, BL: false },
+    canonicalEmpty,
     hasCorner,
     hasEdge,
     mode === "full" ? (hasEmptySlot ? 7 : 8) : 9,
     240
   );
 
+  // Fallback nếu bật Keyhole (nhiều nhánh D) bị quá thời gian ở depth 7
+  if (idaSol === null && hasEmptySlot) {
+    idaSol = idaStarF2L(
+      searchState,
+      { FL: false, BR: false, BL: false },
+      hasCorner,
+      hasEdge,
+      9,
+      240
+    );
+  }
+
   const candidates: { label: string; alg: string; metrics: MoveMetrics; note?: string }[] = [];
 
   if (idaSol !== null) {
-    const mappedAlg = idaSol ? remapAlgFromFR(idaSol, slot) : "(Đã giải sẵn)";
+    const mappedAlg = idaSol ? remapAlgFromFR(idaSol, resolvedSlot) : "(Đã giải sẵn)";
     const label =
       mode === "corner-only"
         ? "Chèn riêng viên góc (Corner Insert)"
@@ -434,7 +544,7 @@ export function solveF2LOptimal(
 
   if (matched) {
     if (matched.emptySlotAlg) {
-      const alg = remapAlgFromFR(matched.emptySlotAlg, slot);
+      const alg = remapAlgFromFR(matched.emptySlotAlg, resolvedSlot);
       candidates.push({
         label: "Keyhole chuẩn CFOP",
         alg,
@@ -443,7 +553,7 @@ export function solveF2LOptimal(
       });
     }
     if (matched.rotationlessAlg) {
-      const alg = remapAlgFromFR(matched.rotationlessAlg, slot);
+      const alg = remapAlgFromFR(matched.rotationlessAlg, resolvedSlot);
       candidates.push({
         label: "Pro / Không xoay khối (Fingertrick)",
         alg,
@@ -452,7 +562,7 @@ export function solveF2LOptimal(
       });
     }
     if (matched.basicAlg && matched.basicAlg !== matched.rotationlessAlg) {
-      const alg = remapAlgFromFR(matched.basicAlg, slot);
+      const alg = remapAlgFromFR(matched.basicAlg, resolvedSlot);
       candidates.push({
         label: "Chuẩn cơ bản",
         alg,
@@ -481,6 +591,8 @@ export function solveF2LOptimal(
 
   return {
     mode,
+    resolvedSlot,
+    autoDetectedSlot,
     optimalAlg: best.alg,
     optimalMetrics: best.metrics,
     sourceLabel: best.label,
