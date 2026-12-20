@@ -32,13 +32,82 @@ import {
   PuzzleType,
   generateWcaPuzzleScramble,
 } from "@/lib/puzzles/nxnCube";
+import { StackmatStatus, useStackmat } from "@/lib/timer/stackmat";
 
 type TimerPhase = "idle" | "inspecting" | "holding" | "ready" | "running";
+type TimerPuzzleType = PuzzleType | "pyraminx" | "megaminx";
+
+const TIMER_PUZZLE_LIST: TimerPuzzleType[] = [
+  ...PUZZLE_LIST,
+  "pyraminx",
+  "megaminx",
+];
+
+const TIMER_PUZZLE_META: Record<
+  TimerPuzzleType,
+  { id: TimerPuzzleType; label: string; shortLabel: string }
+> = {
+  "2x2": { id: "2x2", label: PUZZLE_META["2x2"].label, shortLabel: "2x2" },
+  "3x3": { id: "3x3", label: PUZZLE_META["3x3"].label, shortLabel: "3x3" },
+  "4x4": { id: "4x4", label: PUZZLE_META["4x4"].label, shortLabel: "4x4" },
+  "5x5": { id: "5x5", label: PUZZLE_META["5x5"].label, shortLabel: "5x5" },
+  "6x6": { id: "6x6", label: PUZZLE_META["6x6"].label, shortLabel: "6x6" },
+  pyraminx: { id: "pyraminx", label: "Pyraminx", shortLabel: "Pyra" },
+  megaminx: { id: "megaminx", label: "Megaminx", shortLabel: "Mega" },
+};
+
+function isNxNPuzzle(p: TimerPuzzleType): p is PuzzleType {
+  return p !== "pyraminx" && p !== "megaminx";
+}
+
+function generatePyraminxScramble(): string {
+  const faces = ["U", "L", "R", "B"] as const;
+  const mods = ["", "'"] as const;
+  const body: string[] = [];
+  let last = "";
+  for (let i = 0; i < 11; i++) {
+    let f = faces[Math.floor(Math.random() * faces.length)];
+    while (f === last) {
+      f = faces[Math.floor(Math.random() * faces.length)];
+    }
+    last = f;
+    body.push(f + mods[Math.floor(Math.random() * mods.length)]);
+  }
+  const tips = ["u", "l", "r", "b"] as const;
+  const tipMoves: string[] = [];
+  for (const t of tips) {
+    const r = Math.floor(Math.random() * 3); // 0: skip, 1: cw, 2: ccw
+    if (r === 1) tipMoves.push(t);
+    else if (r === 2) tipMoves.push(`${t}'`);
+  }
+  return [...body, ...tipMoves].join(" ");
+}
+
+function generateMegaminxScramble(): string {
+  const lines: string[] = [];
+  for (let row = 0; row < 7; row++) {
+    const moves: string[] = [];
+    for (let col = 0; col < 10; col++) {
+      const axis = col % 2 === 0 ? "R" : "D";
+      const dir = Math.random() < 0.5 ? "++" : "--";
+      moves.push(`${axis}${dir}`);
+    }
+    moves.push(Math.random() < 0.5 ? "U" : "U'");
+    lines.push(moves.join(" "));
+  }
+  return lines.join("\n");
+}
+
+async function generateTimerScramble(p: TimerPuzzleType): Promise<string> {
+  if (p === "pyraminx") return generatePyraminxScramble();
+  if (p === "megaminx") return generateMegaminxScramble();
+  return generateWcaPuzzleScramble(p);
+}
 
 const STORAGE_KEY_BASE = "tapchoirubik-timer-solves-v1";
 const PUZZLE_STORAGE_KEY = "tapchoirubik-timer-puzzle-v1";
 
-function getStorageKey(puzzle: PuzzleType): string {
+function getStorageKey(puzzle: TimerPuzzleType): string {
   return puzzle === "3x3" ? STORAGE_KEY_BASE : `${STORAGE_KEY_BASE}-${puzzle}`;
 }
 
@@ -56,7 +125,7 @@ async function fireConfetti() {
 }
 
 export function TimerWorkspace() {
-  const [puzzle, setPuzzle] = useState<PuzzleType>("3x3");
+  const [puzzle, setPuzzle] = useState<TimerPuzzleType>("3x3");
   const [solves, setSolves] = useState<SolveRecord[]>([]);
   const [hydrated, setHydrated] = useState(false);
   const [scramble, setScramble] = useState<string>("");
@@ -67,6 +136,7 @@ export function TimerWorkspace() {
   const [show2x2_3D, setShow2x2_3D] = useState(false);
   const [copiedScramble, setCopiedScramble] = useState(false);
   const [copiedHint, setCopiedHint] = useState(false);
+  const [stackmatHelpOpen, setStackmatHelpOpen] = useState(false);
 
   // Modal chi tiết khi bấm vào 1 lượt giải trong lịch sử
   const [selectedSolveId, setSelectedSolveId] = useState<string | null>(null);
@@ -95,10 +165,12 @@ export function TimerWorkspace() {
   // Load saved puzzle & solves on mount
   useEffect(() => {
     let active = true;
-    let initialPuzzle: PuzzleType = "3x3";
+    let initialPuzzle: TimerPuzzleType = "3x3";
     try {
-      const savedPuzzle = localStorage.getItem(PUZZLE_STORAGE_KEY) as PuzzleType | null;
-      if (savedPuzzle && PUZZLE_LIST.includes(savedPuzzle)) {
+      const savedPuzzle = localStorage.getItem(
+        PUZZLE_STORAGE_KEY,
+      ) as TimerPuzzleType | null;
+      if (savedPuzzle && TIMER_PUZZLE_LIST.includes(savedPuzzle)) {
         initialPuzzle = savedPuzzle;
       }
     } catch {
@@ -119,7 +191,7 @@ export function TimerWorkspace() {
       }
       setHydrated(true);
     });
-    generateWcaPuzzleScramble(initialPuzzle).then((s) => {
+    generateTimerScramble(initialPuzzle).then((s) => {
       if (active) setScramble(s);
     });
     return () => {
@@ -139,21 +211,21 @@ export function TimerWorkspace() {
   const stats = useMemo(() => computeSessionStats(solves), [solves]);
 
   const refreshScramble = useCallback(
-    async (targetPuzzle?: PuzzleType) => {
+    async (targetPuzzle?: TimerPuzzleType) => {
       const activePuzzle = targetPuzzle ?? puzzle;
       setHintOpen(false);
       setHintSolution("");
       setHint2x2(null);
       setHintBigCube(null);
       setShow2x2_3D(false);
-      const next = await generateWcaPuzzleScramble(activePuzzle);
+      const next = await generateTimerScramble(activePuzzle);
       setScramble(next);
     },
     [puzzle],
   );
 
   const switchPuzzle = useCallback(
-    (nextPuzzle: PuzzleType) => {
+    (nextPuzzle: TimerPuzzleType) => {
       if (nextPuzzle === puzzle || phaseRef.current === "running") return;
       setPuzzle(nextPuzzle);
       setElapsedMs(0);
@@ -182,6 +254,7 @@ export function TimerWorkspace() {
   );
 
   const toggleHint = () => {
+    if (!isNxNPuzzle(puzzle)) return;
     if (hintOpen) {
       setHintOpen(false);
       return;
@@ -244,6 +317,71 @@ export function TimerWorkspace() {
     rafRef.current = requestAnimationFrame(tick);
   }, []);
 
+  const recordSolve = useCallback(
+    (finalMs: number) => {
+      const penalty = inspectionEnabled ? inspectionPenaltyRef.current : "none";
+      inspectionPenaltyRef.current = "none";
+
+      const newRecord: SolveRecord = {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        rawMs: Math.round(finalMs),
+        penalty,
+        scramble,
+        createdAt: Date.now(),
+      };
+
+      setSolves((prev) => {
+        const prevStats = computeSessionStats(prev);
+        const next = [newRecord, ...prev];
+        const nextStats = computeSessionStats(next);
+
+        const newEff = effectiveMs(newRecord);
+        let badge: string | null = null;
+        if (
+          Number.isFinite(newEff) &&
+          (prevStats.best === null ||
+            !Number.isFinite(prevStats.best) ||
+            newEff < prevStats.best)
+        ) {
+          badge = "NEW PB SINGLE!";
+        } else if (
+          nextStats.ao5 !== null &&
+          Number.isFinite(nextStats.ao5) &&
+          (prevStats.bestAo5 === null || nextStats.ao5 < prevStats.bestAo5)
+        ) {
+          badge = "NEW PB AO5!";
+        } else if (
+          nextStats.ao12 !== null &&
+          Number.isFinite(nextStats.ao12) &&
+          (prevStats.bestAo12 === null || nextStats.ao12 < prevStats.bestAo12)
+        ) {
+          badge = "NEW PB AO12!";
+        }
+
+        if (badge && prev.length > 0) {
+          setPbBadge(badge);
+          fireConfetti();
+        }
+        return next;
+      });
+
+      refreshScramble();
+    },
+    [inspectionEnabled, scramble, refreshScramble],
+  );
+
+  const stackmat = useStackmat({
+    onStart: () => {
+      setPbBadge(null);
+      setPhase("idle");
+      phaseRef.current = "idle";
+    },
+    onStop: (finalMs) => {
+      setElapsedMs(finalMs);
+      recordSolve(finalMs);
+    },
+  });
+
   const stopTimer = useCallback(() => {
     if (rafRef.current) cancelAnimationFrame(rafRef.current);
     const finalMs = performance.now() - startTimeRef.current;
@@ -255,56 +393,11 @@ export function TimerWorkspace() {
       justStoppedRef.current = false;
     }, 250);
 
-    const penalty = inspectionEnabled ? inspectionPenaltyRef.current : "none";
-    inspectionPenaltyRef.current = "none";
-
-    const newRecord: SolveRecord = {
-      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-      rawMs: Math.round(finalMs),
-      penalty,
-      scramble,
-      createdAt: Date.now(),
-    };
-
-    setSolves((prev) => {
-      const prevStats = computeSessionStats(prev);
-      const next = [newRecord, ...prev];
-      const nextStats = computeSessionStats(next);
-
-      const newEff = effectiveMs(newRecord);
-      let badge: string | null = null;
-      if (
-        Number.isFinite(newEff) &&
-        (prevStats.best === null ||
-          !Number.isFinite(prevStats.best) ||
-          newEff < prevStats.best)
-      ) {
-        badge = "NEW PB SINGLE!";
-      } else if (
-        nextStats.ao5 !== null &&
-        Number.isFinite(nextStats.ao5) &&
-        (prevStats.bestAo5 === null || nextStats.ao5 < prevStats.bestAo5)
-      ) {
-        badge = "NEW PB AO5!";
-      } else if (
-        nextStats.ao12 !== null &&
-        Number.isFinite(nextStats.ao12) &&
-        (prevStats.bestAo12 === null || nextStats.ao12 < prevStats.bestAo12)
-      ) {
-        badge = "NEW PB AO12!";
-      }
-
-      if (badge && prev.length > 0) {
-        setPbBadge(badge);
-        fireConfetti();
-      }
-      return next;
-    });
-
-    refreshScramble();
-  }, [inspectionEnabled, scramble, refreshScramble]);
+    recordSolve(finalMs);
+  }, [recordSolve]);
 
   const beginHold = useCallback(() => {
+    if (stackmat.enabled) return;
     const cur = phaseRef.current;
     if (cur === "running") {
       stopTimer();
@@ -331,7 +424,7 @@ export function TimerWorkspace() {
         }
       }, 300);
     }
-  }, [inspectionEnabled, stopTimer]);
+  }, [inspectionEnabled, stopTimer, stackmat.enabled]);
 
   const endHold = useCallback(() => {
     if (holdTimerRef.current) {
@@ -370,13 +463,21 @@ export function TimerWorkspace() {
   // Keyboard listeners (Spacebar hold + any key stop + Esc close modal)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && selectedSolveId) {
-        setSelectedSolveId(null);
-        return;
+      if (e.key === "Escape") {
+        if (stackmatHelpOpen) {
+          setStackmatHelpOpen(false);
+          return;
+        }
+        if (selectedSolveId) {
+          setSelectedSolveId(null);
+          return;
+        }
       }
 
-      // Không kích hoạt đồng hồ khi đang mở modal chi tiết hoặc đang gõ ô input
+      // Không kích hoạt đồng hồ khi đang mở modal, đang gõ input, hoặc đang bật Stackmat vật lý
       if (
+        stackmat.enabled ||
+        stackmatHelpOpen ||
         selectedSolveId ||
         document.activeElement?.tagName === "INPUT" ||
         document.activeElement?.tagName === "TEXTAREA"
@@ -397,7 +498,7 @@ export function TimerWorkspace() {
     };
 
     const onKeyUp = (e: KeyboardEvent) => {
-      if (selectedSolveId) return;
+      if (stackmat.enabled || stackmatHelpOpen || selectedSolveId) return;
       if (e.code === "Space") {
         e.preventDefault();
         endHold();
@@ -410,7 +511,7 @@ export function TimerWorkspace() {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
     };
-  }, [beginHold, endHold, stopTimer, selectedSolveId]);
+  }, [beginHold, endHold, stopTimer, selectedSolveId, stackmat.enabled, stackmatHelpOpen]);
 
   const toggleSolvePenalty = (id: string, p: Penalty) => {
     setSolves((prev) =>
@@ -475,8 +576,67 @@ export function TimerWorkspace() {
     };
   }, [selectedSolveId, solves, puzzle]);
 
-  const timerColorClass =
-    phase === "holding"
+  const stackmatBadge = useMemo((): {
+    label: string;
+    tone: string;
+    dot: string;
+  } | null => {
+    if (!stackmat.enabled && stackmat.status !== "error") return null;
+    const map: Record<
+      Exclude<StackmatStatus, "disconnected">,
+      { label: string; tone: string; dot: string }
+    > = {
+      waiting: {
+        label: "Đang chờ tín hiệu…",
+        tone: "border-amber-500/40 bg-amber-500/10 text-amber-400",
+        dot: "bg-amber-400 animate-pulse",
+      },
+      idle: {
+        label: "Đã kết nối",
+        tone: "border-emerald-500/40 bg-emerald-500/10 text-emerald-400",
+        dot: "bg-emerald-400",
+      },
+      hand: {
+        label: "Đặt 1 tay…",
+        tone: "border-amber-500/40 bg-amber-500/10 text-amber-400",
+        dot: "bg-amber-400",
+      },
+      ready: {
+        label: "Sẵn sàng (2 tay)",
+        tone: "border-emerald-500/50 bg-emerald-500/15 text-emerald-400",
+        dot: "bg-emerald-400 animate-ping",
+      },
+      running: {
+        label: "Đang chạy",
+        tone: "border-sky-500/50 bg-sky-500/15 text-sky-400",
+        dot: "bg-sky-400 animate-pulse",
+      },
+      stopped: {
+        label: "Đã dừng",
+        tone: "border-emerald-500/40 bg-emerald-500/10 text-emerald-400",
+        dot: "bg-emerald-400",
+      },
+      lost: {
+        label: "Mất tín hiệu",
+        tone: "border-red-500/40 bg-red-500/10 text-red-400",
+        dot: "bg-red-400",
+      },
+      error: {
+        label: "Lỗi Micro",
+        tone: "border-red-500/40 bg-red-500/10 text-red-400",
+        dot: "bg-red-400",
+      },
+    };
+    return stackmat.status === "disconnected" ? null : map[stackmat.status];
+  }, [stackmat.enabled, stackmat.status]);
+
+  const timerColorClass = stackmat.enabled
+    ? stackmat.status === "ready"
+      ? "text-emerald-500"
+      : stackmat.status === "hand"
+        ? "text-amber-500"
+        : "text-[var(--text-primary)]"
+    : phase === "holding"
       ? "text-red-500"
       : phase === "ready"
         ? "text-emerald-500"
@@ -486,8 +646,13 @@ export function TimerWorkspace() {
             : "text-sky-400"
           : "text-[var(--text-primary)]";
 
-  const mainDisplay =
-    phase === "inspecting"
+  const mainDisplay = stackmat.enabled
+    ? stackmat.status === "running" || stackmat.timeMs > 0
+      ? formatTime(stackmat.timeMs)
+      : solves.length > 0
+        ? formatSolve(solves[0])
+        : formatTime(0)
+    : phase === "inspecting"
       ? inspectionLeft > 0
         ? String(inspectionLeft)
         : inspectionLeft >= -1
@@ -503,13 +668,15 @@ export function TimerWorkspace() {
     ? hintSolution.trim().split(/\s+/).filter(Boolean).length
     : 0;
 
-  const puzzleSize = PUZZLE_META[puzzle].size;
+  const nxnSize = isNxNPuzzle(puzzle) ? PUZZLE_META[puzzle].size : null;
   const scrambleTextClass =
-    puzzle === "6x6" || puzzle === "5x5"
-      ? "mt-1.5 max-h-[84px] overflow-y-auto font-mono text-xs font-semibold leading-snug tracking-wide text-[var(--text-primary)] sm:max-h-none sm:text-sm"
-      : puzzle === "4x4"
-        ? "mt-1.5 max-h-[84px] overflow-y-auto font-mono text-xs font-semibold leading-snug tracking-wide text-[var(--text-primary)] sm:max-h-none sm:text-base"
-        : "mt-1.5 font-mono text-sm font-bold tracking-wide text-[var(--text-primary)] sm:text-xl";
+    puzzle === "megaminx"
+      ? "mt-1.5 max-h-[115px] overflow-y-auto whitespace-pre-line font-mono text-[11px] font-semibold leading-snug tracking-wide text-[var(--text-primary)] sm:max-h-none sm:text-xs"
+      : puzzle === "6x6" || puzzle === "5x5"
+        ? "mt-1.5 max-h-[84px] overflow-y-auto font-mono text-xs font-semibold leading-snug tracking-wide text-[var(--text-primary)] sm:max-h-none sm:text-sm"
+        : puzzle === "4x4"
+          ? "mt-1.5 max-h-[84px] overflow-y-auto font-mono text-xs font-semibold leading-snug tracking-wide text-[var(--text-primary)] sm:max-h-none sm:text-base"
+          : "mt-1.5 font-mono text-sm font-bold tracking-wide text-[var(--text-primary)] sm:text-xl";
 
   return (
     <div className="relative flex h-[calc(100dvh-56px)] flex-col overflow-hidden lg:flex-row">
@@ -529,7 +696,7 @@ export function TimerWorkspace() {
           <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-3">
             <div>
               <h2 className="text-sm font-bold text-[var(--text-primary)]">
-                Thống kê Session · {PUZZLE_META[puzzle].shortLabel}
+                Thống kê Session · {TIMER_PUZZLE_META[puzzle].shortLabel}
               </h2>
               <p className="font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
                 Solves: {stats.validCount}/{stats.totalCount} · Mean:{" "}
@@ -722,8 +889,8 @@ export function TimerWorkspace() {
           <div className="mt-2 flex w-full flex-col items-center rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] px-3 py-2.5 text-center shadow-xs sm:px-6 sm:py-3.5">
             <div className="flex w-full flex-wrap items-center justify-between gap-2">
               {/* Puzzle Switcher Pills */}
-              <div className="flex items-center gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/70 p-0.5">
-                {PUZZLE_LIST.map((p) => {
+              <div className="flex flex-wrap items-center gap-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/70 p-0.5">
+                {TIMER_PUZZLE_LIST.map((p) => {
                   const active = puzzle === p;
                   return (
                     <button
@@ -737,14 +904,14 @@ export function TimerWorkspace() {
                           : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                       }`}
                     >
-                      {PUZZLE_META[p].shortLabel}
+                      {TIMER_PUZZLE_META[p].shortLabel}
                     </button>
                   );
                 })}
               </div>
 
               <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                <span className="hidden sm:inline">WCA {PUZZLE_META[puzzle].label}</span>
+                <span className="hidden sm:inline">WCA {TIMER_PUZZLE_META[puzzle].label}</span>
                 <button
                   type="button"
                   onPointerDown={(e) => e.stopPropagation()}
@@ -780,19 +947,21 @@ export function TimerWorkspace() {
               {scramble || "Đang tạo scramble..."}
             </p>
 
-            {/* Solution Hint Button (2x2 -> 6x6) & Desktop 15s WCA */}
+            {/* Solution Hint Button (2x2 -> 6x6), Stackmat 3.5mm & Desktop 15s WCA */}
             <div className="mt-2 flex flex-wrap items-center justify-center gap-2 sm:mt-3">
-              <button
-                type="button"
-                onPointerDown={(e) => e.stopPropagation()}
-                onClick={toggleHint}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/70 px-3 py-1 text-xs font-medium text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] sm:py-1.5"
-              >
-                <i className="fa-solid fa-lightbulb text-amber-400" />
-                <span>
-                  {hintOpen ? "Ẩn gợi ý giải" : "Xem cách giải ngắn nhất"}
-                </span>
-              </button>
+              {isNxNPuzzle(puzzle) && (
+                <button
+                  type="button"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={toggleHint}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/70 px-3 py-1 text-xs font-medium text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] sm:py-1.5"
+                >
+                  <i className="fa-solid fa-lightbulb text-amber-400" />
+                  <span>
+                    {hintOpen ? "Ẩn gợi ý giải" : "Xem cách giải ngắn nhất"}
+                  </span>
+                </button>
+              )}
 
               <button
                 type="button"
@@ -809,7 +978,58 @@ export function TimerWorkspace() {
                   Quan sát 15s WCA: {inspectionEnabled ? "Bật" : "Tắt"}
                 </span>
               </button>
+
+              {/* Kết nối Timer vật lý (QiYi Aurora / Stackmat 3.5mm) */}
+              <div className="inline-flex items-center gap-1">
+                <button
+                  type="button"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={() => stackmat.toggle()}
+                  className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1 text-xs font-semibold transition sm:py-1.5 ${
+                    stackmat.enabled
+                      ? "border-emerald-500/60 bg-emerald-500/15 text-emerald-400"
+                      : "border-[var(--border-subtle)] bg-[var(--bg-card)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  <i
+                    className={`fa-solid ${
+                      stackmat.enabled ? "fa-microphone" : "fa-plug"
+                    }`}
+                  />
+                  <span>
+                    {stackmat.enabled
+                      ? "Đang bật Timer vật lý"
+                      : "Kết nối Timer vật lý"}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={() => setStackmatHelpOpen(true)}
+                  title="Hướng dẫn kết nối QiYi Aurora Timer / Stackmat 3.5mm"
+                  aria-label="Hướng dẫn kết nối Timer vật lý"
+                  className="flex h-7 w-7 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] text-xs font-bold text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] sm:h-8 sm:w-8"
+                >
+                  ?
+                </button>
+              </div>
+
+              {stackmatBadge && (
+                <span
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${stackmatBadge.tone}`}
+                >
+                  <span className={`h-2 w-2 rounded-full ${stackmatBadge.dot}`} />
+                  {stackmatBadge.label}
+                </span>
+              )}
             </div>
+
+            {stackmat.errorMessage && (
+              <p className="mt-2 text-xs font-medium text-red-400">
+                <i className="fa-solid fa-circle-exclamation mr-1" />
+                {stackmat.errorMessage}
+              </p>
+            )}
 
             {hintOpen && puzzle === "3x3" && (
               <div className="mt-3 w-full rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-left">
@@ -1161,29 +1381,41 @@ export function TimerWorkspace() {
             )}
 
             <p className="mt-3 text-center text-xs text-[var(--text-muted)] sm:mt-5">
-              Nhấn giữ{" "}
-              <kbd className="rounded border border-[var(--border-subtle)] px-1.5 py-0.5 font-mono text-[11px]">
-                Space
-              </kbd>{" "}
-              hoặc chạm giữ màn hình để sẵn sàng (0.3s)
+              {stackmat.enabled ? (
+                <span>
+                  Chế độ <strong className="text-emerald-400">Timer vật lý</strong> đang bật — Space &amp; chạm màn hình tạm khóa để tránh đè đồng hồ.
+                </span>
+              ) : (
+                <>
+                  Nhấn giữ{" "}
+                  <kbd className="rounded border border-[var(--border-subtle)] px-1.5 py-0.5 font-mono text-[11px]">
+                    Space
+                  </kbd>{" "}
+                  hoặc chạm giữ màn hình để sẵn sàng (0.3s)
+                </>
+              )}
             </p>
           </div>
 
           {/* Mobile 2D Scramble Net at bottom edge (9:16 fit) */}
-          <div className="flex shrink-0 flex-col items-center pb-3 md:hidden">
-            <div className="flex max-h-[110px] items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)]/90 px-2.5 py-2 shadow-xs">
-              <ScrambleNet2D scramble={scramble} size={puzzleSize} compact />
+          {nxnSize !== null && (
+            <div className="flex shrink-0 flex-col items-center pb-3 md:hidden">
+              <div className="flex max-h-[110px] items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)]/90 px-2.5 py-2 shadow-xs">
+                <ScrambleNet2D scramble={scramble} size={nxnSize} compact />
+              </div>
             </div>
-          </div>
+          )}
         </div>
 
         {/* Bottom-Right Scramble 2D Net – fixed to viewport on md+ screens */}
-        <div className="hidden md:block fixed bottom-5 right-5 z-30 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)]/90 p-3 shadow-lg backdrop-blur-sm">
-          <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-widest text-[var(--text-muted)]">
-            Sơ đồ Scramble ({PUZZLE_META[puzzle].shortLabel})
-          </p>
-          <ScrambleNet2D scramble={scramble} size={puzzleSize} />
-        </div>
+        {nxnSize !== null && (
+          <div className="hidden md:block fixed bottom-5 right-5 z-30 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)]/90 p-3 shadow-lg backdrop-blur-sm">
+            <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-widest text-[var(--text-muted)]">
+              Sơ đồ Scramble ({TIMER_PUZZLE_META[puzzle].shortLabel})
+            </p>
+            <ScrambleNet2D scramble={scramble} size={nxnSize} />
+          </div>
+        )}
       </div>
 
       {/* Modal Chi tiết Solve khi click vào một lượt giải trong Lịch sử */}
@@ -1265,14 +1497,16 @@ export function TimerWorkspace() {
                     {copiedModalText === "scramble" ? "Đã chép" : "Chép"}
                   </button>
                 </div>
-                <p className="mt-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 p-3 font-mono text-xs font-semibold leading-relaxed text-[var(--text-primary)]">
+                <p className="mt-1.5 whitespace-pre-line rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/60 p-3 font-mono text-xs font-semibold leading-relaxed text-[var(--text-primary)]">
                   {selectedSolveDetail.record.scramble}
                 </p>
               </div>
 
-              <div className="flex shrink-0 flex-col items-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/40 p-2.5">
-                <ScrambleNet2D scramble={selectedSolveDetail.record.scramble} size={puzzleSize} />
-              </div>
+              {nxnSize !== null && (
+                <div className="flex shrink-0 flex-col items-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/40 p-2.5">
+                  <ScrambleNet2D scramble={selectedSolveDetail.record.scramble} size={nxnSize} />
+                </div>
+              )}
             </div>
 
             {/* Lời giải Kociemba tối ưu (chỉ 3x3) */}
@@ -1351,6 +1585,80 @@ export function TimerWorkspace() {
               >
                 <i className="fa-solid fa-trash-can" />
                 Xóa lượt giải
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Hướng dẫn kết nối Timer vật lý (QiYi Aurora / Stackmat 3.5mm) */}
+      {stackmatHelpOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs"
+          onClick={() => setStackmatHelpOpen(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-3">
+              <div className="flex items-center gap-2">
+                <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-400">
+                  <i className="fa-solid fa-plug" />
+                </span>
+                <div>
+                  <h3 className="text-sm font-bold text-[var(--text-primary)]">
+                    Kết nối Timer vật lý (3.5mm)
+                  </h3>
+                  <p className="text-[11px] text-[var(--text-muted)]">
+                    QiYi Aurora Timer · Chuẩn Stackmat RS-232 1200 baud
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setStackmatHelpOpen(false)}
+                aria-label="Đóng"
+                className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border-subtle)] text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+              >
+                <i className="fa-solid fa-xmark" />
+              </button>
+            </div>
+
+            <ul className="mt-4 space-y-3 text-xs leading-relaxed text-[var(--text-secondary)]">
+              <li className="flex items-start gap-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/40 p-3">
+                <i className="fa-solid fa-desktop mt-0.5 text-sky-400" />
+                <div>
+                  <strong className="text-[var(--text-primary)]">Trên PC / Laptop:</strong>{" "}
+                  Cắm dây 3.5mm vào cổng Mic (hoặc jack combo tai nghe có mic), sau đó mở quyền{" "}
+                  <strong className="text-[var(--text-primary)]">Micro</strong> cho trình duyệt.
+                </div>
+              </li>
+              <li className="flex items-start gap-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/40 p-3">
+                <i className="fa-solid fa-mobile-screen mt-0.5 text-amber-400" />
+                <div>
+                  <strong className="text-[var(--text-primary)]">Trên điện thoại:</strong>{" "}
+                  Dùng cáp chuyển Lightning / USB-C sang{" "}
+                  <strong className="text-[var(--text-primary)]">TRRS 3.5mm có hỗ trợ đường Mic</strong>{" "}
+                  (không dùng cáp chỉ có đường tai nghe).
+                </div>
+              </li>
+              <li className="flex items-start gap-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]/40 p-3">
+                <i className="fa-solid fa-power-off mt-0.5 text-emerald-400" />
+                <div>
+                  <strong className="text-[var(--text-primary)]">Kiểm tra phần cứng:</strong>{" "}
+                  Nhớ bật nguồn và cắm chắc dây 3.5mm vào cổng Data của QiYi Aurora Timer.
+                </div>
+              </li>
+            </ul>
+
+            <div className="mt-4 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setStackmatHelpOpen(false)}
+                className="rounded-xl bg-[var(--accent-primary)] px-4 py-1.5 text-xs font-bold text-[var(--accent-contrast)]"
+              >
+                Đã hiểu
               </button>
             </div>
           </div>

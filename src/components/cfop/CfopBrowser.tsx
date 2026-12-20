@@ -13,6 +13,26 @@ import { TwistyCube } from "./TwistyCube";
 import { PUZZLE_LIST, PUZZLE_META, PuzzleType } from "@/lib/puzzles/nxnCube";
 import { Ortega2x2Browser } from "../puzzles/Ortega2x2Browser";
 import { BigCubesBrowser } from "../puzzles/BigCubesBrowser";
+import {
+  MegaminxBrowser,
+  PyraminxBrowser,
+} from "../puzzles/PyraminxMegaminxBrowser";
+
+type LearnPuzzleType = PuzzleType | "pyraminx" | "megaminx";
+
+const LEARN_PUZZLES: {
+  id: LearnPuzzleType;
+  label: string;
+  methodName: string;
+}[] = [
+  ...PUZZLE_LIST.map((p) => ({
+    id: p as LearnPuzzleType,
+    label: PUZZLE_META[p].label,
+    methodName: PUZZLE_META[p].methodName,
+  })),
+  { id: "pyraminx", label: "Pyraminx", methodName: "LBL" },
+  { id: "megaminx", label: "Megaminx", methodName: "4LLL" },
+];
 
 function normalizeText(str: string): string {
   return str
@@ -31,7 +51,7 @@ const STAGES: { id: CfopStage; label: string; count: string; icon: string }[] = 
 ];
 
 export function CfopBrowser() {
-  const [puzzle, setPuzzle] = useState<PuzzleType>("3x3");
+  const [puzzle, setPuzzle] = useState<LearnPuzzleType>("3x3");
   const [stage, setStage] = useState<CfopStage>("pll");
   const [query, setQuery] = useState("");
   const [onlyRotationless, setOnlyRotationless] = useState(false);
@@ -77,17 +97,16 @@ export function CfopBrowser() {
   return (
     <div className="swiss-grid-bg min-h-[calc(100vh-3.5rem)] pb-16">
       <div className="mx-auto max-w-7xl px-4 pt-6 sm:px-6 sm:pt-8">
-        {/* Puzzle Switcher (2x2, 3x3 CFOP, 4x4 Reduction/Yau, 5x5, 6x6) */}
+        {/* Puzzle Switcher (2x2 -> 6x6, Pyraminx, Megaminx) */}
         <div className="mb-5 flex flex-col items-center gap-2">
           <div className="inline-flex flex-wrap items-center justify-center gap-1 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-1 shadow-xs">
-            {PUZZLE_LIST.map((p) => {
-              const meta = PUZZLE_META[p];
-              const active = puzzle === p;
+            {LEARN_PUZZLES.map((meta) => {
+              const active = puzzle === meta.id;
               return (
                 <button
-                  key={p}
+                  key={meta.id}
                   type="button"
-                  onClick={() => setPuzzle(p)}
+                  onClick={() => setPuzzle(meta.id)}
                   className={`flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-all ${
                     active
                       ? "bg-[var(--accent-primary)] text-[var(--accent-contrast)] shadow-xs"
@@ -114,6 +133,8 @@ export function CfopBrowser() {
         {(puzzle === "4x4" || puzzle === "5x5" || puzzle === "6x6") && (
           <BigCubesBrowser puzzle={puzzle} />
         )}
+        {puzzle === "pyraminx" && <PyraminxBrowser />}
+        {puzzle === "megaminx" && <MegaminxBrowser />}
 
         {puzzle === "3x3" && (
           <>
