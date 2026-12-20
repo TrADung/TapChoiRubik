@@ -203,8 +203,9 @@ export function useStackmat(options: UseStackmatOptions = {}) {
   const sourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
   const processorRef = useRef<ScriptProcessorNode | null>(null);
   const lastPacketAtRef = useRef<number>(0);
-  const prevRawStatusRef = useRef<string>("");
-  const wasRunningRef = useRef<boolean>(false);
+  const prevStatusRef = useRef<string>("");
+  const prevTimeMsRef = useRef<number>(0);
+  const solveSavedForRunRef = useRef<boolean>(false);
 
   const cleanupAudio = useCallback(() => {
     try {
@@ -231,8 +232,9 @@ export function useStackmat(options: UseStackmatOptions = {}) {
 
   const disconnect = useCallback(() => {
     cleanupAudio();
-    prevRawStatusRef.current = "";
-    wasRunningRef.current = false;
+    prevStatusRef.current = "";
+    prevTimeMsRef.current = 0;
+    solveSavedForRunRef.current = false;
     lastPacketAtRef.current = 0;
     setEnabled(false);
     setStatus("disconnected");
@@ -251,8 +253,9 @@ export function useStackmat(options: UseStackmatOptions = {}) {
     setEnabled(true);
     setStatus("waiting");
     lastPacketAtRef.current = 0;
-    prevRawStatusRef.current = "";
-    wasRunningRef.current = false;
+    prevStatusRef.current = "";
+    prevTimeMsRef.current = 0;
+    solveSavedForRunRef.current = false;
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
@@ -288,35 +291,57 @@ export function useStackmat(options: UseStackmatOptions = {}) {
 
       const handlePacket = (pkt: StackmatPacket) => {
         lastPacketAtRef.current = performance.now();
-        setTimeMs(pkt.timeMs);
 
-        const prevRaw = prevRawStatusRef.current;
-        prevRawStatusRef.current = pkt.rawStatus;
+        const prevStatus = prevStatusRef.current;
+        const prevTimeMs = prevTimeMsRef.current;
+        prevStatusRef.current = pkt.rawStatus;
+        prevTimeMsRef.current = pkt.timeMs;
 
-        if (pkt.status === "running") {
-          if (!wasRunningRef.current) {
-            wasRunningRef.current = true;
+        // 1. Đang chạy ('S'): cập nhật real-time và báo onStart lần đầu
+        if (pkt.rawStatus === "S") {
+          setTimeMs(pkt.timeMs);
+          if (prevStatus !== "S") {
+            solveSavedForRunRef.current = false;
             optionsRef.current.onStart?.();
           }
           setStatus("running");
           return;
         }
 
-        if (
-          wasRunningRef.current &&
-          (pkt.status === "stopped" || (pkt.status === "idle" && pkt.timeMs > 0))
-        ) {
-          wasRunningRef.current = false;
-          setStatus("stopped");
-          optionsRef.current.onStop?.(pkt.timeMs);
+        // 2. Chuyển từ Running ('S') sang Stopped (' ') hoặc bất kỳ trạng thái dừng nào có timeMs > 0
+        if (prevStatus === "S" && !solveSavedForRunRef.current) {
+          const finalMs = pkt.timeMs > 0 ? pkt.timeMs : prevTimeMs;
+          if (finalMs > 0) {
+            solveSavedForRunRef.current = true;
+            setTimeMs(finalMs);
+            setStatus("stopped");
+            optionsRef.current.onStop?.(finalMs);
+            return;
+          }
+        }
+
+        // 3. Bấm Reset trên timer vật lý (status === 'I' và timeMs === 0):
+        // Chỉ đưa trạng thái về idle để đón lượt mới, KHÔNG reset thời gian đang hiển thị trên màn hình
+        if (pkt.rawStatus === "I" && pkt.timeMs === 0) {
+          if (prevStatus !== "I") {
+            optionsRef.current.onReset?.();
+          }
+          setStatus("idle");
           return;
         }
 
-        if (pkt.status === "idle" && pkt.timeMs === 0 && prevRaw !== "I") {
-          wasRunningRef.current = false;
-          optionsRef.current.onReset?.();
+        // 4. Đặt cả 2 tay lên pad sẵn sàng cho lượt mới ('A'): đưa màn hình về 0.00
+        if (pkt.rawStatus === "A") {
+          solveSavedForRunRef.current = false;
+          setTimeMs(0);
+          setStatus("ready");
+          return;
         }
 
+        // 5. Các trạng thái khác (' ', 'L', 'R', 'I' có timeMs > 0): chỉ cập nhật timeMs nếu > 0
+        if (pkt.timeMs > 0) {
+          setTimeMs(pkt.timeMs);
+        }
         setStatus(pkt.status);
       };
 

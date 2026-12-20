@@ -647,11 +647,13 @@ export function TimerWorkspace() {
           : "text-[var(--text-primary)]";
 
   const mainDisplay = stackmat.enabled
-    ? stackmat.status === "running" || stackmat.timeMs > 0
-      ? formatTime(stackmat.timeMs)
-      : solves.length > 0
-        ? formatSolve(solves[0])
-        : formatTime(0)
+    ? stackmat.status === "ready"
+      ? formatTime(0)
+      : stackmat.status === "running" || stackmat.timeMs > 0
+        ? formatTime(stackmat.timeMs)
+        : solves.length > 0
+          ? formatSolve(solves[0])
+          : formatTime(0)
     : phase === "inspecting"
       ? inspectionLeft > 0
         ? String(inspectionLeft)
