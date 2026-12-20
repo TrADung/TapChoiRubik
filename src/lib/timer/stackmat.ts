@@ -19,7 +19,15 @@ export interface StackmatPacket {
   timeMs: number;
 }
 
+export interface StackmatPacketEvent {
+  rawStatus: string;
+  status: Exclude<StackmatStatus, "disconnected" | "waiting" | "lost" | "error">;
+  timeMs: number;
+  isRunning: boolean;
+}
+
 interface UseStackmatOptions {
+  onPacket?: (event: StackmatPacketEvent) => void;
   onStart?: () => void;
   onStop?: (timeMs: number) => void;
   onReset?: () => void;
@@ -297,8 +305,19 @@ export function useStackmat(options: UseStackmatOptions = {}) {
         prevStatusRef.current = pkt.rawStatus;
         prevTimeMsRef.current = pkt.timeMs;
 
-        // 1. Đang chạy ('S'): cập nhật real-time và báo onStart lần đầu
-        if (pkt.rawStatus === "S") {
+        const isRunning =
+          pkt.rawStatus === "S" || (pkt.timeMs > prevTimeMs && pkt.timeMs > 0);
+
+        // Phát sự kiện gói tin đầy đủ để caller xử lý state machine chống stale closure
+        optionsRef.current.onPacket?.({
+          rawStatus: pkt.rawStatus,
+          status: pkt.status,
+          timeMs: pkt.timeMs,
+          isRunning,
+        });
+
+        // 1. Đang chạy
+        if (isRunning) {
           setTimeMs(pkt.timeMs);
           if (prevStatus !== "S") {
             solveSavedForRunRef.current = false;
@@ -308,7 +327,7 @@ export function useStackmat(options: UseStackmatOptions = {}) {
           return;
         }
 
-        // 2. Chuyển từ Running ('S') sang Stopped (' ') hoặc bất kỳ trạng thái dừng nào có timeMs > 0
+        // 2. Dừng từ trạng thái đang chạy
         if (prevStatus === "S" && !solveSavedForRunRef.current) {
           const finalMs = pkt.timeMs > 0 ? pkt.timeMs : prevTimeMs;
           if (finalMs > 0) {
@@ -320,8 +339,7 @@ export function useStackmat(options: UseStackmatOptions = {}) {
           }
         }
 
-        // 3. Bấm Reset trên timer vật lý (status === 'I' và timeMs === 0):
-        // Chỉ đưa trạng thái về idle để đón lượt mới, KHÔNG reset thời gian đang hiển thị trên màn hình
+        // 3. Bấm Reset ('I', timeMs === 0): chỉ về idle, không reset timeMs
         if (pkt.rawStatus === "I" && pkt.timeMs === 0) {
           if (prevStatus !== "I") {
             optionsRef.current.onReset?.();
@@ -330,7 +348,7 @@ export function useStackmat(options: UseStackmatOptions = {}) {
           return;
         }
 
-        // 4. Đặt cả 2 tay lên pad sẵn sàng cho lượt mới ('A'): đưa màn hình về 0.00
+        // 4. Sẵn sàng 2 tay ('A'): đưa về 0.00
         if (pkt.rawStatus === "A") {
           solveSavedForRunRef.current = false;
           setTimeMs(0);
@@ -338,7 +356,6 @@ export function useStackmat(options: UseStackmatOptions = {}) {
           return;
         }
 
-        // 5. Các trạng thái khác (' ', 'L', 'R', 'I' có timeMs > 0): chỉ cập nhật timeMs nếu > 0
         if (pkt.timeMs > 0) {
           setTimeMs(pkt.timeMs);
         }

@@ -370,15 +370,83 @@ export function TimerWorkspace() {
     [inspectionEnabled, scramble, refreshScramble],
   );
 
+  const hasStartedRunRef = useRef<boolean>(false);
+  const lastSavedTimeRef = useRef<number | null>(null);
+  const prevTimeMsRef = useRef<number>(0);
+  const lastLoggedRef = useRef<{ status: string; timeMs: number }>({
+    status: "",
+    timeMs: -1,
+  });
+  const recordSolveRef = useRef<(finalMs: number) => void>(() => {});
+  useEffect(() => {
+    recordSolveRef.current = recordSolve;
+  }, [recordSolve]);
+
   const stackmat = useStackmat({
-    onStart: () => {
-      setPbBadge(null);
-      setPhase("idle");
-      phaseRef.current = "idle";
-    },
-    onStop: (finalMs) => {
-      setElapsedMs(finalMs);
-      recordSolve(finalMs);
+    onPacket: ({ rawStatus, timeMs, isRunning }) => {
+      if (
+        rawStatus !== lastLoggedRef.current.status ||
+        timeMs !== lastLoggedRef.current.timeMs
+      ) {
+        lastLoggedRef.current = { status: rawStatus, timeMs };
+        console.log("[Stackmat]", {
+          status: rawStatus,
+          timeMs,
+          hasStarted: hasStartedRunRef.current,
+        });
+      }
+
+      // 1. Nếu timeMs === 0 (đang Reset / Idle / Ready)
+      if (timeMs === 0) {
+        if (rawStatus === "A") {
+          lastSavedTimeRef.current = null;
+          hasStartedRunRef.current = false;
+          setPbBadge(null);
+          setElapsedMs(0);
+          setPhase("ready");
+          phaseRef.current = "ready";
+        } else if (rawStatus === "I") {
+          // Bấm Reset sau khi giải xong: giữ nguyên thời gian đang hiển thị
+          hasStartedRunRef.current = false;
+          setPhase("idle");
+          phaseRef.current = "idle";
+        } else {
+          hasStartedRunRef.current = false;
+          setPhase("idle");
+          phaseRef.current = "idle";
+        }
+        prevTimeMsRef.current = timeMs;
+        return;
+      }
+
+      // 2. Nếu timeMs đang tăng lên -> đang chạy
+      if (timeMs > prevTimeMsRef.current && prevTimeMsRef.current >= 0) {
+        if (!hasStartedRunRef.current) {
+          setPbBadge(null);
+        }
+        hasStartedRunRef.current = true;
+        setElapsedMs(timeMs);
+        setPhase("running");
+        phaseRef.current = "running";
+        prevTimeMsRef.current = timeMs;
+        return;
+      }
+
+      // 3. Nếu đồng hồ DỪNG (!isRunning hoặc nhận lặp lại cùng 1 timeMs > 0 sau khi đã chạy)
+      if (
+        (!isRunning || timeMs === prevTimeMsRef.current) &&
+        hasStartedRunRef.current &&
+        timeMs !== lastSavedTimeRef.current
+      ) {
+        hasStartedRunRef.current = false;
+        lastSavedTimeRef.current = timeMs;
+        setElapsedMs(timeMs);
+        setPhase("idle");
+        phaseRef.current = "idle";
+        recordSolveRef.current(timeMs);
+      }
+
+      prevTimeMsRef.current = timeMs;
     },
   });
 
@@ -649,8 +717,8 @@ export function TimerWorkspace() {
   const mainDisplay = stackmat.enabled
     ? stackmat.status === "ready"
       ? formatTime(0)
-      : stackmat.status === "running" || stackmat.timeMs > 0
-        ? formatTime(stackmat.timeMs)
+      : elapsedMs > 0
+        ? formatTime(elapsedMs)
         : solves.length > 0
           ? formatSolve(solves[0])
           : formatTime(0)
